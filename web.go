@@ -75,6 +75,19 @@ func startWeb(a *app) (*webServer, error) {
 			a.serveBus(rw, r, v.(*session))
 			return
 		}
+		if rest == "tunnel" {
+			a.serveTunnel(rw, r, v.(*session))
+			return
+		}
+		if rest == "shot" && r.Method == http.MethodPost {
+			name, err := a.saveShot(v.(*session), http.MaxBytesReader(rw, r.Body, 64<<20))
+			if err != nil {
+				http.Error(rw, err.Error(), http.StatusForbidden)
+				return
+			}
+			json.NewEncoder(rw).Encode(name)
+			return
+		}
 		if rest == "doc" {
 			var path string
 			done := make(chan struct{})

@@ -37,7 +37,7 @@ async function offer(opts) {
   desk.call('session:signal', { type: 'sdp', d: peer.pc.localDescription.toJSON() });
 }
 
-const sendInfo = () => peer.send({ k: 'info', perms, sound: !!noise, screens });
+const sendInfo = () => peer.send({ k: 'info', perms, sound: !!noise, screens, text: true, admin: info.admin });
 let drew = false;
 let recording = false;
 let locked = false;
@@ -64,8 +64,9 @@ function showPerms() {
   $('what').textContent = mode === 'commands' ? 'ينفّذ أوامر على جهازك، وتظهر هنا كلها' : mode !== 'control' ? 'لا يرى شاشتك ولا يتحكم بها' : perms.control ? 'يرى شاشتك ويتحكم بها' : 'يرى شاشتك فقط';
 }
 
+let info;
 (async () => {
-  const info = await desk.call('session:info');
+  info = await desk.call('session:info');
   ({ perms, mode } = info);
   $('ctlrow').hidden = mode !== 'control';
   $('who').textContent = info.name || `الجهاز ${info.peerId}`;
@@ -93,6 +94,13 @@ function showPerms() {
   });
   desk.on('screen-signal', (m) => peer.send({ k: 'scr', m }));
   desk.on('screen-failed', () => peer.send({ k: 'scr-no' }));
+  desk.on('elevate-no', () => peer.send({ k: 'elevate-no' }));
+  const reached = new Set();
+  peer.pc.ondatachannel = ({ channel }) => {
+    if (channel.label !== 'tcp' || !perms.tunnel) { channel.close(); return; }
+    if (!reached.has(channel.protocol) && reached.size < 50) { reached.add(channel.protocol); peer.say(`فتح الجهاز الآخر نفقًا إلى ${channel.protocol}`, 'sys'); }
+    joinTunnel(channel, `to=${encodeURIComponent(channel.protocol)}`);
+  };
   desk.on('arrived', (a) => peer.send({ k: 'arrived', a }));
   desk.on('blocked', () => peer.send({ k: 'blocked' }));
   desk.on('output', async (t) => {
@@ -107,12 +115,15 @@ function showPerms() {
     if (info.peerVersion !== info.version) peer.say(`الجهاز المتصل يعمل بنسخة مختلفة (${info.peerVersion || 'أقدم من 2.2'})، وهذا الجهاز بالنسخة ${info.version}. النسخ الأقدم من 2.0.2 لا ترسل نقر الماوس. شغّل النسخة نفسها على الجهازين.`, 'sys');
     if (failed) peer.send({ k: 'nocapture' }); });
   peer.addEventListener('ctl', async ({ detail: m }) => {
-    if ('mbwk'.includes(m.k) || m.k === 'up') desk.input(m);
+    if ('mbwkt'.includes(m.k) || m.k === 'up') desk.input(m);
     else if (m.k === 'screen') desk.call('host:screen', m.n).then(() => desk.call('host:screen-signal', { type: 'quality', q: quality }), () => peer.send({ k: 'scr-no' }));
     else if (m.k === 'scr' && m.m) desk.call('host:screen-signal', m.m);
     else if (m.k === 'draw') { if (!drew) { drew = true; peer.say('الجهاز الآخر يرسم على شاشتك', 'sys'); } desk.call('host:draw', { begin: m.b === 1, clear: m.x === undefined, x: m.x, y: m.y, color: m.c }); }
     else if (m.k === 'lock') desk.call('host:lock', m.on === true).then((on) => { if (on !== (m.on === true)) peer.send({ k: 'locked', on }); });
     else if (m.k === 'restart') desk.call('host:restart').then(() => { peer.say('طلب الجهاز الآخر إعادة تشغيل هذا الجهاز', 'sys'); peer.send({ k: 'restarting' }); }, () => peer.send({ k: 'restart-no' }));
+    else if (m.k === 'lockscreen') desk.call('host:lockscreen').then(() => peer.say('أقفل الجهاز الآخر شاشة هذا الجهاز', 'sys'), () => peer.send({ k: 'action-no' }));
+    else if (m.k === 'signout') desk.call('host:signout').catch(() => peer.send({ k: 'action-no' }));
+    else if (m.k === 'elevate') desk.call('host:elevate').then((token) => { peer.send({ k: 'elevating', token }); peer.say('يطلب الجهاز الآخر تشغيل البرنامج هنا بصلاحيات المدير. إن وافقت فاضغط «نعم» في نافذة ويندوز.', 'sys'); }, () => peer.send({ k: 'action-no' }));
     else if (m.k === 'recording') { recording = m.on === true; showState(); peer.say(recording ? 'بدأ الجهاز الآخر تسجيل الجلسة' : 'توقف تسجيل الجلسة', 'sys'); }
     else if (m.k === 'quality' && Object.hasOwn(QUALITY, m.q)) { quality = m.q; tune(); desk.call('host:screen-signal', { type: 'quality', q: quality }); }
     else if (m.k === 'command' && typeof m.t === 'string') {

@@ -32,7 +32,9 @@
 - أرقام الشاشات: كل شاشة إضافية تُلتقط بمتصفح صغير مستقل على الجهاز الآخر، وتصل مباشرة إلى من يتحكم.
 - الرسم يظهر على الشاشة الحقيقية للجهاز الآخر، ويختفي بعد 10 ثوانٍ من آخر خط. يحتاج إلى إذن التحكم.
 - النجمة تضيف الجهاز إلى دفتر العناوين. يُحفظ آخر 200 جلسة في السجل على الجهاز نفسه فقط.
-- لا يمكن إرسال Ctrl+Alt+Del.
+- لا يمكن إرسال Ctrl+Alt+Del نفسه. زره يعرض مدير المهام وقفل الشاشة وتسجيل الخروج.
+- طلب صلاحيات المدير: يوافق عليه من يجلس أمام الجهاز الآخر، ثم يبدأ البرنامج هناك من جديد ويعود الاتصال وحده.
+- نفق (TCP): منفذ على جهازك (127.0.0.1 فقط) يوصل إلى عنوان في شبكة الجهاز الآخر. إذنه متوقف حتى يُفعّل هناك، ويُغلق مع نهاية الجلسة.
 
 ## وضع السكون
 - خيار «إبقاء هذا الجهاز متاحًا» يمنع السكون التلقائي ما دام البرنامج يعمل.
@@ -40,12 +42,12 @@
 
 ## حدود معروفة
 - لا يوجد خادم ترحيل، لذلك قد لا يتم الاتصال عبر بعض الشبكات المقيّدة.
-- لا يمكن التحكم بنوافذ صلاحيات المدير وشاشة القفل.
+- لا يمكن التحكم بنوافذ المدير إلا بعد «طلب صلاحيات المدير»، ولا بشاشة القفل أو نافذة موافقة ويندوز.
 - الملف غير موقّع، فقد يظهر تحذير SmartScreen.
-- يستخدم WebView2 الموجود في ويندوز 11 وأغلب أجهزة ويندوز 10.
+- يستخدم WebView2 الموجود في ويندوز 11 وأغلب أجهزة ويندوز 10. إن كان ناقصًا عرض البرنامج تثبيته من مايكروسوفت.
 
 ## Building
 Go is the only requirement: `./build.sh` writes `dist/BSM-Desk.exe`. Set `SERVER=wss://.../` to use another numbers server.
 A folder named `BSM-Desk-data` beside the exe keeps that copy's settings and number separate.
 Numbers server: `cd worker && npx wrangler deploy`.
-Tests: `go test .`, and `test/e2e.js` runs copies on virtual Linux screens (PART=1 to 5; part 3 needs a build with a test key: `-ldflags "-X main.licensePub=..."` and OWNER_KEY).
+Tests: `go test .`, and `test/e2e.js` runs copies on virtual Linux screens (PART=1 to 6; part 3 needs a build with a test key: `-ldflags "-X main.licensePub=..."` and OWNER_KEY).

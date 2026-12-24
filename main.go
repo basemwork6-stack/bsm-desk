@@ -20,6 +20,7 @@ func main() {
 	remove := flag.Bool("uninstall", false, "remove the installed program")
 	printer := flag.String("add-printer", "", "add the BSM Desk printer that writes into this file")
 	webview := flag.Bool("setup-webview", false, "install Microsoft's WebView2")
+	resume := flag.String("resume", "", "a session that goes on")
 	flag.Parse()
 	if *webview {
 		os.Exit(setupWeb())
@@ -43,7 +44,7 @@ func main() {
 		uninstall(trayTitle(dir))
 		return
 	}
-	runShell(dir, *hidden, *replace)
+	runShell(dir, *hidden, *replace, *resume)
 }
 
 // portableDir is a folder named BSM-Desk-data beside the program, if there is one.

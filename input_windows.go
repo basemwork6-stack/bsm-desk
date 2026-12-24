@@ -4,6 +4,7 @@ import (
 	"log"
 	"math"
 	"sync"
+	"unicode/utf16"
 	"unsafe"
 )
 
@@ -98,6 +99,15 @@ func (*winInput) key(code [2]uint16, down bool) {
 		in.Flags |= 0x2
 	}
 	sendInput(unsafe.Pointer(&in), unsafe.Sizeof(in))
+}
+
+func (*winInput) text(s string) {
+	for _, u := range utf16.Encode([]rune(s)) {
+		for _, flags := range []uint32{0x4, 0x4 | 0x2} { // KEYEVENTF_UNICODE, then with KEYUP
+			in := keyInput{Type: 1, Scan: u, Flags: flags}
+			sendInput(unsafe.Pointer(&in), unsafe.Sizeof(in))
+		}
+	}
 }
 
 type cursorInfo struct {

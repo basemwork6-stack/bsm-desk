@@ -64,11 +64,12 @@ func (w *testWindow) SetFullscreen(bool) {}
 
 func shellTooltip(string) {}
 
-func runShell(dir string, hidden, replace bool) {
+func runShell(dir string, hidden, replace bool, resume string) {
 	var err error
 	if theApp, err = newApp(dir, os.Getenv("BSM_DOWNLOADS")); err != nil {
 		fatal(err)
 	}
+	theApp.post(func() { theApp.resume(resume) })
 	theApp.post(theApp.showMain)
 	in := bufio.NewScanner(os.Stdin)
 	in.Buffer(nil, 4<<20)
@@ -109,8 +110,19 @@ func setAutostart(bool) error         { return nil }
 func lockInput(func()) bool {
 	return os.WriteFile(os.Getenv("BSM_CURSOR")+".lock", nil, 0o600) == nil
 }
-func unlockInput(bool)              { os.Remove(os.Getenv("BSM_CURSOR") + ".lock") }
-func restartComputer() error        { return os.WriteFile(os.Getenv("BSM_CURSOR")+".restart", nil, 0o600) }
+func unlockInput(bool)       { os.Remove(os.Getenv("BSM_CURSOR") + ".lock") }
+func restartComputer() error { return os.WriteFile(os.Getenv("BSM_CURSOR")+".restart", nil, 0o600) }
+func note(what string) error { return os.WriteFile(os.Getenv("BSM_CURSOR")+"."+what, nil, 0o600) }
+func lockScreen() error      { return note("lockscreen") }
+func signOut() error         { return note("signout") }
+
+// The test answers for the person at the computer: a file named .refuse says no.
+func startElevated(resume string) error {
+	if _, err := os.Stat(os.Getenv("BSM_CURSOR") + ".refuse"); err == nil {
+		return errors.New("refused")
+	}
+	return os.WriteFile(os.Getenv("BSM_CURSOR")+".resume", []byte(resume), 0o600)
+}
 func openMail(string) error         { return nil }
 func stayAwake(system, screen bool) {}
 func openFolder(string) error       { return nil }
@@ -142,7 +154,8 @@ func newInputBackend() inputBackend {
 	return x
 }
 
-func xdo(a ...string) { exec.Command("xdotool", a...).Run() }
+func (x *xInput) text(s string) { xdo("type", "--", s) }
+func xdo(a ...string)           { exec.Command("xdotool", a...).Run() }
 func (x *xInput) move(fx, fy float64) {
 	w := x.w
 	if x.on.N == 2 { // the first one stands for the whole screen, as most tests expect

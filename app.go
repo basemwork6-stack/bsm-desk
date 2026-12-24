@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	version    = "2.8.0"
+	version    = "2.9.0"
 	askTimeout = 60 * time.Second
 	maxClip    = 60000
 
@@ -83,12 +83,15 @@ type session struct {
 	visit    *visit   // its line in the history
 	locked   bool     // the visitor locked the input here
 	focused  time.Time
+	tun      tunnels
+	elevate  bool   // Windows is asking here for administrator rights
 	doc      string // the document this window prints or sends to print
 }
 
 type grant struct {
 	peerID string
 	until  time.Time
+	perms  *perms // of a session that goes on; otherwise the usual ones with control
 }
 
 // app holds all state. Everything in it is touched only from its own loop.
@@ -271,6 +274,7 @@ func (a *app) open(s *session, o windowOptions) {
 }
 
 func (a *app) cleanup(s *session) {
+	s.closeTunnels()
 	if s.clipOn {
 		s.clipOn = false
 		a.clips.share(len(a.clipSessions()) > 0)
@@ -353,7 +357,7 @@ var modes = map[string]bool{"control": true, "voice": true, "video": true, "file
 func (p perms) within(mode string) perms {
 	screen := mode == "control"
 	return perms{Control: p.Control && screen, Clipboard: p.Clipboard && screen, Files: p.Files, Commands: p.Commands && mode == "commands",
-		Sound: p.Sound && screen, Record: p.Record && screen, Restart: p.Restart && screen, Lock: p.Lock && p.Control && screen, Camera: p.Camera}
+		Sound: p.Sound && screen, Record: p.Record && screen, Restart: p.Restart && screen, Lock: p.Lock && p.Control && screen, Camera: p.Camera, Tunnel: p.Tunnel && screen}
 }
 
 func (a *app) onConnect(l *link, m message, checking *bool) {
@@ -375,6 +379,9 @@ func (a *app) onConnect(l *link, m message, checking *bool) {
 		s.mode = "control"
 		s.perms = a.set.Perms.within(s.mode)
 		s.perms.Control = true
+		if g.perms != nil {
+			s.perms = g.perms.within(s.mode)
+		}
 		a.accept(s)
 		return
 	}
@@ -837,7 +844,7 @@ func init() {
 
 		"session:info": {"host view", func(a *app, s *session, x args) (any, error) {
 			ice := append(append([]any{}, stunServers...), a.ice...)
-			return map[string]any{"peerId": s.peerID, "name": s.name, "perms": s.perms, "ice": ice, "mode": s.mode, "hasToken": s.grant != "", "byPerson": s.byPerson, "peerVersion": s.version, "version": version, "starred": a.inBook(s.peerID) != nil, "canWake": s.kind == "view" && len(a.macsOf(s.peerID)) > 0}, nil
+			return map[string]any{"peerId": s.peerID, "name": s.name, "perms": s.perms, "ice": ice, "mode": s.mode, "hasToken": s.grant != "", "byPerson": s.byPerson, "peerVersion": s.version, "version": version, "admin": elevated(), "starred": a.inBook(s.peerID) != nil, "canWake": s.kind == "view" && len(a.macsOf(s.peerID)) > 0}, nil
 		}},
 		"session:signal": {"host view", func(a *app, s *session, x args) (any, error) {
 			var m message
@@ -1032,6 +1039,36 @@ func init() {
 			log.Print("restart asked for by ", s.peerID)
 			return nil, restartComputer()
 		}},
+		"host:signout": {"host", func(a *app, s *session, x args) (any, error) {
+			if a.incoming != s || !s.accepted || !s.perms.Restart {
+				return nil, errNotAllowed
+			}
+			log.Print("signing out asked for by ", s.peerID)
+			return nil, signOut()
+		}},
+		"host:lockscreen": {"host", func(a *app, s *session, x args) (any, error) {
+			if a.incoming != s || !s.accepted || !s.perms.Control {
+				return nil, errNotAllowed
+			}
+			return nil, lockScreen()
+		}},
+		"host:elevate":   {"host", func(a *app, s *session, x args) (any, error) { return a.askElevation(s) }},
+		"session:resume": {"view", func(a *app, s *session, x args) (any, error) { s.grant = x.str(0); a.dial(s, ""); return nil, nil }},
+		"tunnel:open": {"view", func(a *app, s *session, x args) (any, error) {
+			var port, local int
+			x.get(1, &port)
+			x.get(2, &local)
+			return a.openTunnel(s, x.str(0), port, local)
+		}},
+		"tunnel:close": {"view", func(a *app, s *session, x args) (any, error) {
+			var id int
+			x.get(0, &id)
+			if ln := s.tun.open[id]; ln != nil {
+				ln.Close()
+				delete(s.tun.open, id)
+			}
+			return nil, nil
+		}},
 		"rec:begin": {"view", func(a *app, s *session, x args) (any, error) { return a.beginRecord(s) }},
 		"rec:end":   {"view", func(a *app, s *session, x args) (any, error) { s.endRecord(); return nil, nil }},
 		"host:output-ok": {"host", func(a *app, s *session, x args) (any, error) {
@@ -1095,7 +1132,7 @@ func init() {
 				}
 			}
 			t := randomHex(24)
-			a.grants[t] = grant{s.peerID, now.Add(45 * time.Second)}
+			a.grants[t] = grant{peerID: s.peerID, until: now.Add(45 * time.Second)}
 			return t, nil
 		}},
 		"switch:take": {"host", func(a *app, s *session, x args) (any, error) {

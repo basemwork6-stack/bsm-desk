@@ -17,6 +17,7 @@ type perms struct {
 	Restart   bool `json:"restart"`
 	Lock      bool `json:"lock"` // locking the mouse and keyboard here
 	Camera    bool `json:"camera"`
+	Tunnel    bool `json:"tunnel"` // connections to addresses this computer can reach
 }
 
 type recent struct {

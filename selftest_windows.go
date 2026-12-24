@@ -121,7 +121,7 @@ func runSelfTest() bool {
 	}}
 	time.AfterFunc(40*time.Second, func() { log.Print("test over"); os.Exit(0) })
 	go drive(role, out)
-	runShell(dir, false, false)
+	runShell(dir, false, false, "")
 	return true
 }
 

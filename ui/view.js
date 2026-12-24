@@ -53,14 +53,9 @@ function dial(pw) {
   desk.call('session:dial', pw);
 }
 
-function finish(reason) {
-  if (reason === 'offline' && Date.now() < wakeUntil) { // it is still starting up
-    setTimeout(() => { if (Date.now() < wakeUntil) desk.call('session:dial', wakePw); else finish('offline'); }, 2000);
-    return;
-  }
-  if (ended) return;
-  ended = true;
-  wakeUntil = 0;
+// The program over there starts again as administrator; the session goes on by itself
+let resuming = { until: 0, token: '' };
+function closeSession() {
   clearTimeout(lost);
   if (document.fullscreenElement) document.exitFullscreen();
   $('bar').hidden = true;
@@ -70,6 +65,26 @@ function finish(reason) {
   closeScreen();
   draw(false);
   peer?.pc.close();
+  $('tunnellist').replaceChildren();
+}
+let again;
+function carryOn() {
+  if (!$('bar').hidden) closeSession();
+  overlay('جارٍ إعادة الاتصال…', 'يبدأ البرنامج على الجهاز الآخر من جديد بصلاحيات المدير.');
+  clearTimeout(again);
+  again = setTimeout(() => desk.call('session:resume', resuming.token), 1500);
+}
+
+function finish(reason) {
+  if (Date.now() < resuming.until) { carryOn(); return; }
+  if (reason === 'offline' && Date.now() < wakeUntil) { // it is still starting up
+    setTimeout(() => { if (Date.now() < wakeUntil) desk.call('session:dial', wakePw); else finish('offline'); }, 2000);
+    return;
+  }
+  if (ended) return;
+  ended = true;
+  wakeUntil = 0;
+  closeSession();
   const [t, d] = CLOSED[reason] || ['انتهى الاتصال', ''];
   mode = 'again';
   if (reason === 'offline' && info.canWake) { mode = 'wake'; overlay(t, 'قد يكون الجهاز في وضع السكون. يمكن إيقاظه إذا كان على شبكتك نفسها وكان كرت الشبكة فيه يسمح بذلك.', { go: 'إيقاظ الجهاز والاتصال' }); return; }
@@ -87,6 +102,7 @@ function start() {
   peer.pc.onconnectionstatechange = () => {
     const s = peer.pc.connectionState;
     if (s === 'connected') { live = true; clearTimeout(peer.dead); }
+    if ((s === 'disconnected' || s === 'failed') && Date.now() < resuming.until) { desk.call('session:hangup'); finish(''); return; }
     // The other side restarts the connection; give it time before giving up
     if (s === 'failed') peer.dead = setTimeout(() => { finish(live ? '' : 'network'); desk.call('session:hangup'); }, live ? 25000 : 12000);
   };
@@ -116,8 +132,11 @@ function start() {
       $('sound').disabled = !m.sound;
       $('rec').disabled = !perms.record;
       $('lock').disabled = !perms.lock;
-      $('restart').disabled = !perms.restart;
-      for (const [id, ok] of [['sound', m.sound], ['rec', perms.record], ['lock', perms.lock], ['restart', perms.restart]]) if (!ok) $(id).title = 'غير مسموح على الجهاز الآخر';
+      $('restart').disabled = $('signout').disabled = !perms.restart;
+      $('tunnel').disabled = !perms.tunnel;
+      $('elevate').disabled = !perms.control || m.admin !== false;
+      $('elevate').title = m.admin ? 'البرنامج هناك يعمل بصلاحيات المدير فعلًا' : '';
+      for (const [id, ok] of [['sound', m.sound], ['rec', perms.record], ['lock', perms.lock], ['restart', perms.restart], ['signout', perms.restart], ['tunnel', perms.tunnel]]) if (!ok) $(id).title = 'غير مسموح على الجهاز الآخر';
     } else if (m.k === 'screens') showScreens(m);
     else if (m.k === 'scr') onScreen(m.m).catch((e) => note(`screen: ${e}`));
     else if (m.k === 'scr-no') { closeScreen(); togglePanel(true); peer.say('تعذّر عرض تلك الشاشة', 'sys'); }
@@ -132,6 +151,9 @@ function start() {
     else if (m.k === 'command-no') print('\n[تعذّر تنفيذ الأمر على الجهاز الآخر]\n');
     else if (m.k === 'locked') { $('lock').setAttribute('aria-pressed', m.on === true); peer.say(m.on === true ? 'الماوس ولوحة المفاتيح على الجهاز الآخر مقفلان الآن، ولا يعمل إلا تحكمك' : 'فُتح قفل الإدخال على الجهاز الآخر', 'sys'); }
     else if (m.k === 'restarting') { togglePanel(true); peer.say('سيُعاد تشغيل الجهاز الآخر بعد 10 ثوانٍ. يعود البرنامج للعمل هناك بعد تسجيل الدخول إلى ويندوز، إذا كان مثبتًا.', 'sys'); }
+    else if (m.k === 'action-no') { togglePanel(true); peer.say('لم ينفّذ الجهاز الآخر هذا الإجراء', 'sys'); }
+    else if (m.k === 'elevating' && typeof m.token === 'string') { resuming = { until: Date.now() + 150000, token: m.token }; togglePanel(true); peer.say('ظهرت نافذة ويندوز على الجهاز الآخر، ولا يستطيع الموافقة عليها إلا من يجلس أمامه. بعد أن يضغط «نعم» يعود الاتصال وحده.', 'sys'); }
+    else if (m.k === 'elevate-no') { resuming.until = 0; togglePanel(true); peer.say('لم تُقبل صلاحيات المدير على الجهاز الآخر', 'sys'); }
     else if (m.k === 'restart-no') { togglePanel(true); peer.say('تعذّرت إعادة تشغيل الجهاز الآخر', 'sys'); }
     else if (m.k === 'nocapture') { togglePanel(true); peer.say('تعذّر على الجهاز الآخر التقاط شاشته', 'sys'); }
   });
@@ -139,6 +161,8 @@ function start() {
 
 desk.on('signal', (m) => {
   if (m.type === 'status') {
+    if (m.status === 'busy' && Date.now() < resuming.until) { carryOn(); return; }
+    resuming.until = 0;
     if (m.status === 'accepted') { $('who').textContent = (m.name || '') + (info.mode === 'commands' ? ' · نافذة الأوامر' : ''); perms = m.perms; if (m.version !== info.version) older = m.version || 'أقدم من 2.2'; start(); }
     else if (m.status === 'badpass' || m.status === 'nopass') { mode = 'dial'; overlay(...STATUS[m.status], { pw: true, go: 'اتصال' }); $('pw').select(); }
     else if (STATUS[m.status]) { mode = 'again'; overlay(...STATUS[m.status], m.status === 'waiting' ? {} : { go: 'محاولة أخرى' }); }
@@ -161,8 +185,7 @@ $('box').addEventListener('submit', (e) => {
   $('pw').value = '';
 });
 $('askcontrol').addEventListener('click', () => { if (peer.send({ k: 'control-ask' })) { $('askcontrol').disabled = true; setTimeout(() => { $('askcontrol').disabled = false; }, 5000); } });
-$('cancel').addEventListener('click', () => desk.call('session:end'));
-$('end').addEventListener('click', () => desk.call('session:end'));
+for (const id of ['cancel', 'end']) $(id).addEventListener('click', () => { resuming.until = 0; clearTimeout(again); desk.call('session:end'); });
 
 // ---- the screens of the other computer ----
 let mainPicture;
@@ -209,7 +232,7 @@ async function onScreen(m) {
   }
 }
 
-const RIGHTS = { control: 'الماوس ولوحة المفاتيح', clipboard: 'النسخ واللصق', files: 'نقل الملفات', sound: 'سماع الصوت', record: 'تسجيل الجلسة', restart: 'إعادة التشغيل', lock: 'قفل الإدخال', camera: 'الكاميرا', commands: 'سطر الأوامر' };
+const RIGHTS = { control: 'الماوس ولوحة المفاتيح', clipboard: 'النسخ واللصق', files: 'نقل الملفات', tunnel: 'النفق (TCP)', sound: 'سماع الصوت', record: 'تسجيل الجلسة', restart: 'إعادة التشغيل', lock: 'قفل الإدخال', camera: 'الكاميرا', commands: 'سطر الأوامر' };
 function showRights(m) {
   $('rightslist').replaceChildren(...Object.entries(RIGHTS).map(([k, t]) => {
     const li = document.createElement('li');
@@ -324,7 +347,48 @@ const press = (...codes) => {
   area.focus();
 };
 for (const b of document.querySelectorAll('[data-keys]')) b.addEventListener('click', () => press(...b.dataset.keys.split(' ')));
-$('taskmgr').addEventListener('click', () => press('ControlLeft', 'ShiftLeft', 'Escape'));
+$('taskmgr').addEventListener('click', () => { $('cad').close(); press('ControlLeft', 'ShiftLeft', 'Escape'); });
+$('sas').addEventListener('click', () => { release(); $('cad').showModal(); });
+$('lockscreen').addEventListener('click', () => { $('cad').close(); send({ k: 'lockscreen' }); });
+$('signout').addEventListener('click', () => { $('cad').close(); send({ k: 'signout' }); });
+$('elevate').addEventListener('click', () => { send({ k: 'elevate' }); area.focus(); });
+$('shot').addEventListener('click', async () => {
+  const c = document.createElement('canvas');
+  c.width = video.videoWidth;
+  c.height = video.videoHeight;
+  c.getContext('2d').drawImage(video, 0, 0);
+  togglePanel(true);
+  try {
+    const r = await fetch('shot', { method: 'POST', body: await new Promise((done) => { c.toBlob(done, 'image/png'); }) });
+    if (!r.ok) throw new Error(await r.text());
+    peer.say(`حُفظت الصورة في التنزيلات، مجلد BSM Desk: ${await r.json()}`, 'sys');
+  } catch (e) { note(`screenshot: ${e}`); peer.say('تعذّر حفظ الصورة', 'sys'); }
+  area.focus();
+});
+
+// ---- tunnels ----
+$('tunnel').addEventListener('click', () => { release(); $('tunnels').showModal(); });
+desk.on('tunnel-call', ({ key, to }) => joinTunnel(peer.pc.createDataChannel('tcp', { protocol: to }), `call=${key}`));
+$('tunnelform').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  $('tunnelerr').textContent = '';
+  try {
+    const t = await desk.call('tunnel:open', $('tohost').value.trim(), Number($('toport').value), Number($('fromport').value) || 0);
+    const li = document.createElement('li');
+    const text = document.createElement('span');
+    text.className = 'grow num';
+    text.textContent = `127.0.0.1:${t.local} → ${t.to}`;
+    const stop = document.createElement('button');
+    stop.type = 'button';
+    stop.className = 'link';
+    stop.textContent = 'إيقاف';
+    stop.addEventListener('click', () => { desk.call('tunnel:close', t.id); li.remove(); });
+    li.append(text, stop);
+    $('tunnellist').append(li);
+    $('toport').value = $('fromport').value = '';
+  } catch (err) { $('tunnelerr').textContent = { port: 'هذا المنفذ مستخدم على جهازك. اختر رقمًا آخر أو اتركه فارغًا.', address: 'تأكد من العنوان ورقم المنفذ.' }[err.message] || 'تعذّر فتح النفق'; }
+});
+for (const b of document.querySelectorAll('[data-close]')) b.addEventListener('click', () => b.closest('dialog').close());
 
 // ---- commands ----
 const past = [];

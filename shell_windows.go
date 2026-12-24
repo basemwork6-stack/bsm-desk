@@ -668,7 +668,7 @@ func registerClass(name string, proc uintptr) {
 
 func trayTitle(dir string) string { return "BSMDesk " + dir }
 
-func runShell(dir string, hidden, replace bool) {
+func runShell(dir string, hidden, replace bool, resume string) {
 	runtime.LockOSThread()
 	os.MkdirAll(dir, 0o700)
 	instance, _, _ = pGetModuleHandle.Call(0)
@@ -701,6 +701,7 @@ func runShell(dir string, hidden, replace bool) {
 	if theApp, err = newApp(dir, downloads); err != nil {
 		fatal(err)
 	}
+	theApp.post(func() { theApp.resume(resume) })
 	trayWnd, _, _ = pCreateWindowEx.Call(0, uintptr(unsafe.Pointer(u16(classTray))), uintptr(unsafe.Pointer(u16(trayTitle(dir)))), 0, 0, 0, 0, 0, 0, 0, instance, 0)
 	for _, m := range []uintptr{wmShowMain, wmClose} { // when running as administrator, still hear from an ordinary copy
 		user32.NewProc("ChangeWindowMessageFilterEx").Call(trayWnd, m, 1, 0)

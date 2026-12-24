@@ -118,6 +118,21 @@ func unlockInput(byPerson bool) {
 	}
 }
 
+func lockScreen() error {
+	if r, _, err := user32.NewProc("LockWorkStation").Call(); r == 0 {
+		return err
+	}
+	return nil
+}
+
+// signOut ends the person's Windows session; programs with unsaved work can still hold it up.
+func signOut() error {
+	if r, _, err := user32.NewProc("ExitWindowsEx").Call(0, 0x80000000); r == 0 {
+		return err
+	}
+	return nil
+}
+
 func restartComputer() error {
 	dir, err := windows.GetSystemDirectory()
 	if err != nil {

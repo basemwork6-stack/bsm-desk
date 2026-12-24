@@ -6,12 +6,13 @@ import (
 )
 
 type inputEvent struct {
-	K string  `json:"k"` // m move, b button, w wheel, k key, up release all
+	K string  `json:"k"` // m move, b button, w wheel, k key, t text, up release all
 	X float64 `json:"x"`
 	Y float64 `json:"y"`
 	B int     `json:"b"`
 	D int     `json:"d"`
 	C string  `json:"c"`
+	T string  `json:"t"`
 }
 
 type inputBackend interface {
@@ -20,6 +21,7 @@ type inputBackend interface {
 	button(b int, down bool)
 	wheel(dx, dy int)
 	key(code [2]uint16, down bool)
+	text(s string)
 	cursor() string // the pointer's shape now, as a CSS name
 	refused() bool  // Windows took no input at all the last time
 	blocked() bool  // Windows ignored the last move: a window with higher rights is in front
@@ -79,6 +81,9 @@ func (i *injector) apply(e inputEvent) {
 		i.keyed++
 		i.backend.key(code, e.D != 0)
 		i.keys[e.C] = e.D != 0
+	case "t": // from a phone's keyboard, which has letters and not keys
+		i.keyed++
+		i.backend.text(clip(e.T, 200))
 	case "up":
 		i.releaseAll()
 	}

@@ -246,3 +246,12 @@ body:not(.session) #frames { position:absolute; inset:52px 0 0; z-index:-1; }
 #bookform { display:grid; grid-template-columns:1fr 1.2fr 1.6fr auto; gap:10px; margin-top:12px; align-items:end; }
 #bookform label { display:grid; gap:4px; font-size:13px; color:var(--mute); }
 #bookform input { color:var(--ink); font-size:15px; }
+
+/* actions and tunnels in a session */
+.choices { display:flex; flex-direction:column; gap:8px; margin-top:14px; }
+.choices button { text-align:start; }
+.choices small { display:block; color:var(--mute); white-space:normal; }
+#tunnels { width:420px; }
+#tunnellist { list-style:none; margin:12px 0; padding:0; }
+#tunnellist li { display:flex; align-items:center; gap:10px; border-bottom:1px solid var(--line); padding:4px 0; }
+#tunnelform label { display:block; margin-top:8px; }

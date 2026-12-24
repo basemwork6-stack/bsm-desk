@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"log"
@@ -254,6 +255,15 @@ func makeShortcut(exe, lnk string) error {
 	}
 	defer call(file, 2)
 	return call(file, 6, text(lnk), 1)
+}
+
+// startElevated starts this program as administrator in place of this copy.
+func startElevated(resume string) error {
+	args := "-replace -hidden -resume " + resume
+	if f := flag.Lookup("data"); f != nil && f.Value.String() != "" {
+		args += ` -data "` + strings.TrimRight(f.Value.String(), `\`) + `"`
+	}
+	return runElevated(args)
 }
 
 // runElevated starts this program again after Windows asks the user to agree.

@@ -47,11 +47,24 @@ async function machine(name, display, owner) {
       '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--disable-features=WebRtcHideLocalIpsWithMdns,CalculateNativeWinOcclusion'],
   });
   const ctx = await browser.newContext({ viewport: null, permissions: ['microphone', 'camera'] });
-  const child = spawn(process.env.APP, ['-data', dir], { env, stdio: ['pipe', 'pipe', 'inherit'] });
-  procs.push(child);
+  let child;
   const pages = new Map();
   const tell = (m) => child.stdin.write(`${JSON.stringify(m)}\n`);
-  readline.createInterface({ input: child.stdout }).on('line', (line) => {
+  const run = (...more) => {
+    child = spawn(process.env.APP, ['-data', dir, ...more], { env, stdio: ['pipe', 'pipe', 'inherit'] });
+    procs.push(child);
+    readline.createInterface({ input: child.stdout }).on('line', heard);
+  };
+  // Another copy takes over, as when the program starts again as administrator
+  const replace = async (...more) => {
+    child.stdin.removeAllListeners('error');
+    child.stdin.on('error', () => {});
+    child.kill('SIGKILL');
+    for (const p of [...pages.values()]) await (await p).close();
+    pages.clear();
+    run(...more);
+  };
+  const heard = (line) => {
     const m = JSON.parse(line);
     if (m.op === 'open') {
       pages.set(m.id, (async () => {
@@ -73,7 +86,8 @@ async function machine(name, display, owner) {
         if (m.op === 'size' && !process.env.REAL_SCREEN) await p.setViewportSize({ width: m.w, height: m.h });
       }).catch(() => {});
     }
-  });
+  };
+  run();
   // Sessions are tabs: frames inside the main page. This gives a frame what a page has.
   const mainPage = async () => { for (const x of pages.values()) { const p = await x; if (p.file === 'main.html') return p; } };
   const views = async () => (await mainPage())?.frames().filter((f) => f.url().endsWith('/view.html')) || [];
@@ -90,11 +104,135 @@ async function machine(name, display, owner) {
   const main = await page('main.html');
   await main.waitForFunction(() => /\d/.test(document.getElementById('myid').textContent));
   if (SERVER) await main.waitForFunction(() => document.getElementById('status').textContent === 'متصل بالإنترنت');
-  return { tell, views: async () => (await views()).map(wrap), browser, child, name, shape, stuck, display, env, dir, main, page, id: (await main.textContent('#myid')).replace(/\s/g, ''), inbox: path.join(root, name, 'BSM Desk'), count: async () => pages.size + (await views()).length };
+  return { tell, views: async () => (await views()).map(wrap), browser, replace, get child() { return child; }, name, shape, stuck, display, env, dir, main, page, id: (await main.textContent('#myid')).replace(/\s/g, ''), inbox: path.join(root, name, 'BSM Desk'), count: async () => pages.size + (await views()).length };
 }
 const prefs = async (m) => { await m.main.click('#mainmenu'); await m.main.click('[data-tab=prefs]'); };
 const choose = async (v, menu, item) => { await v.click(menu); await v.click(item); };
 const sh = (m, cmd, ...a) => execFileSync(cmd, a, { env: m.env, input: m.input }).toString();
+
+// The actions menu: screenshot, Ctrl+Alt+Del choices, tunnels, administrator rights; and typed text
+async function actions() {
+  const [A, B] = await Promise.all([machine('A', `:${D}`), machine('B', `:${D + 1}`)]);
+  await B.main.click('[data-low=guests]');
+  await B.main.click('#unlock');
+  await B.main.click('[data-perm=tunnel]');
+  await B.main.click('[data-perm=restart]');
+  await until('saved', () => { const p = JSON.parse(fs.readFileSync(path.join(B.dir, 'settings.json'))).perms; return p.tunnel && p.restart; });
+  await B.main.screenshot({ path: `${shots}/guests9.png` });
+  await A.main.fill('#peer', B.id);
+  await A.main.click('#go');
+  const v = await A.page('view.html');
+  await v.click('#go');
+  const q = await B.page('ask.html');
+  await q.waitForSelector('#yes:enabled');
+  await q.screenshot({ path: `${shots}/ask9.png` });
+  await q.click('#yes');
+  const live = () => v.waitForFunction(() => document.getElementById('over').hidden && document.getElementById('video').videoWidth > 0 && peer.pc.connectionState === 'connected', null, { timeout: 20000 });
+  await live();
+  const said = (t) => v.waitForFunction((t) => document.getElementById('log').textContent.includes(t), t);
+
+  await v.click('#more');
+  await A.main.screenshot({ path: `${shots}/actions9.png` });
+  await v.click('#shot');
+  await said('حُفظت الصورة');
+  const png = fs.readFileSync(path.join(A.inbox, fs.readdirSync(A.inbox).find((f) => f.startsWith('لقطة') && f.endsWith('.png'))));
+  assert.equal(png.subarray(1, 4).toString(), 'PNG');
+  assert.equal(png.readUInt32BE(16), await v.evaluate(() => video.videoWidth));
+  step('screenshot kept on this computer');
+
+  await choose(v, '#more', '#sas');
+  await A.main.screenshot({ path: `${shots}/cad.png` });
+  await v.click('#lockscreen');
+  await until('locked', () => fs.existsSync(`${B.shape}.lockscreen`));
+  await choose(v, '#more', '#sas');
+  await v.click('#signout');
+  await until('signed out', () => fs.existsSync(`${B.shape}.signout`));
+  step('Ctrl+Alt+Del choices');
+
+  const log = path.join(root, 'text.log');
+  procs.push(spawn('sh', ['-c', `exec stdbuf -oL xev -geometry 600x500+100+100 > ${log}`], { env: B.env }));
+  await sleep(900);
+  await v.evaluate(() => { peer.send({ k: 'm', x: 0.3, y: 0.4 }); peer.send({ k: 'b', b: 0, d: 1 }); peer.send({ k: 'b', b: 0, d: 0 }); });
+  await sleep(300);
+  await v.evaluate(() => peer.send({ k: 't', t: 'سلام' }));
+  await until('typed', () => fs.readFileSync(log, 'utf8').includes('U0645'), 5000);
+  step('typed text');
+
+  // a service that B can reach: gives back what it gets, changed, after the end of it
+  const net = require('net');
+  const back = net.createServer({ allowHalfOpen: true }, (c) => { c.on('data', (d) => { for (let i = 0; i < d.length; i++) d[i] ^= 0x55; if (!c.write(d)) { c.pause(); c.once('drain', () => c.resume()); } }); c.on('end', () => c.end()); c.on('error', () => {}); });
+  await new Promise((r) => { back.listen(0, '127.0.0.1', r); });
+  await choose(v, '#more', '#tunnel');
+  await v.fill('#toport', String(back.address().port));
+  await v.fill('#fromport', String(back.address().port));
+  await v.click('#tunnelform .primary');
+  await v.waitForFunction(() => document.getElementById('tunnelerr').textContent.includes('مستخدم'));
+  await v.fill('#fromport', '');
+  await v.click('#tunnelform .primary');
+  await v.waitForSelector('#tunnellist li');
+  await A.main.screenshot({ path: `${shots}/tunnel.png` });
+  const local = Number((await v.textContent('#tunnellist li span')).match(/127\.0\.0\.1:(\d+) →/)[1]);
+  const trip = (size) => new Promise((resolve, reject) => {
+    const sent = require('crypto').randomBytes(size);
+    const got = [];
+    const c = net.connect({ port: local, host: '127.0.0.1', allowHalfOpen: true }, () => c.end(sent));
+    c.on('data', (d) => got.push(d)); c.on('error', reject);
+    c.on('end', () => { const all = Buffer.concat(got); for (let i = 0; i < all.length; i++) all[i] ^= 0x55; resolve(all.equals(sent)); });
+  });
+  const began = Date.now();
+  assert.deepEqual(await Promise.all([trip(12e6), trip(5), trip(100000), trip(3e6)]), [true, true, true, true]);
+  console.log(`    15 MB each way in ${Date.now() - began} ms`);
+  const refused = () => new Promise((r) => { const c = net.connect(local, '127.0.0.1', () => { }); c.on('error', () => r(true)); c.on('close', () => r(true)); setTimeout(() => r(false), 3000); });
+  await new Promise((r) => { back.close(r); });
+  assert.equal(await refused(), true); // nothing answers over there any more
+  await v.click('#tunnellist button');
+  await v.waitForFunction(() => !document.querySelector('#tunnellist li'));
+  assert.equal(await refused(), true);
+  await v.click('#tunnels [data-close]');
+  step('tunnel: data, several at once, ends, closes');
+
+  fs.writeFileSync(`${B.shape}.refuse`, '');
+  await choose(v, '#more', '#elevate');
+  await said('لم تُقبل');
+  fs.rmSync(`${B.shape}.refuse`);
+  await choose(v, '#more', '#elevate');
+  const pass = await until('asked', () => { try { return fs.readFileSync(`${B.shape}.resume`, 'utf8'); } catch { return ''; } });
+  await said('ظهرت نافذة ويندوز');
+  await v.evaluate(() => { window.before = peer; });
+  await B.replace('-resume', pass);
+  await v.waitForFunction(() => peer !== before, null, { timeout: 60000 });
+  await live();
+  assert.deepEqual(await v.evaluate(() => [perms.control, perms.tunnel, perms.record]), [true, true, false]);
+  await B.page('host.html');
+  step('goes on by itself after starting again as administrator');
+  await v.click('#end');
+  await until('both free', async () => await A.count() === 1 && await B.count() === 1);
+
+  // Without the permission nothing gets through, whatever the page asks
+  B.main = await B.page('main.html');
+  await B.main.click('[data-low=guests]');
+  await B.main.click('#unlock');
+  await B.main.click('[data-perm=tunnel]');
+  await sleep(500);
+  await A.main.fill('#peer', B.id);
+  await A.main.click('#go');
+  const v2 = await A.page('view.html');
+  await v2.click('#go');
+  await (await B.page('ask.html')).click('#yes:enabled');
+  await v2.waitForFunction(() => document.getElementById('over').hidden && peer.pc.connectionState === 'connected');
+  assert.equal(await v2.isDisabled('#tunnel'), true);
+  let hit = false;
+  const trap = net.createServer(() => { hit = true; });
+  await new Promise((r) => { trap.listen(0, '127.0.0.1', r); });
+  await v2.evaluate((p) => { peer.pc.createDataChannel('tcp', { protocol: `127.0.0.1:${p}` }); }, trap.address().port);
+  const h2 = await B.page('host.html');
+  assert.equal(await h2.evaluate((p) => new Promise((r) => { const w = new WebSocket(new URL(`tunnel?to=127.0.0.1:${p}`, location.href.replace(/^http/, 'ws'))); w.onopen = () => r('open'); w.onclose = () => r('closed'); }), trap.address().port), 'closed');
+  await sleep(500);
+  assert.equal(hit, false);
+  trap.close();
+  step('no tunnel without the permission');
+  console.log('ALL PASSED');
+}
 
 // C is limited to one device, gets a licence made on A, and then controls A and B at once
 // The session bar: screens, drawing, keys, rights, star; and the history and address book
@@ -416,6 +554,7 @@ async function licences() {
 }
 
 (async () => {
+  if (PART === '6') { await actions(); return; }
   if (PART === '5') { await toolbar(); return; }
   if (PART === '4') { await visitors(); return; }
   if (PART === '3') { await licences(); return; }
