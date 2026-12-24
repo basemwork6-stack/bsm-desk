@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	version    = "2.7.0"
+	version    = "2.7.1"
 	askTimeout = 60 * time.Second
 	maxClip    = 60000
 

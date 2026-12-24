@@ -9,8 +9,10 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unsafe"
 
@@ -144,7 +146,7 @@ var (
 	windowsMu    sync.Mutex
 	windowByHwnd = map[uintptr]*nativeWindow{}
 	theApp       *app
-	webData      string
+	webDir       string
 	appIcon      uintptr
 	instance     uintptr
 	trayWnd      uintptr
@@ -354,6 +356,99 @@ var browserArgs = []string{
 	"--disable-features=WebRtcHideLocalIpsWithMdns,CalculateNativeWinOcclusion,Translate,msSmartScreenProtection",
 }
 
+// webFolder is the browser's own folder. Copies that run as administrator use
+// another one, as Windows doesn't let the two kinds share a running browser.
+func webFolder(dir string, admin bool, try int) string {
+	name := "web"
+	if admin {
+		name += "-admin"
+	}
+	if try > 0 {
+		name += "-" + strconv.Itoa(try+1)
+	}
+	return filepath.Join(dir, name)
+}
+
+// webWaits are the pauses before each new attempt. An older copy that was just
+// replaced, as when installing, leaves its browser closing for a moment, and a
+// browser that is closing refuses to open anything new in the same folder.
+var webWaits = []time.Duration{0, 500 * time.Millisecond, time.Second, 2 * time.Second, 3 * time.Second}
+
+// startWeb puts a web view into the window, trying again when it is refused,
+// and in the end with a new folder in case something keeps hold of the old one.
+func (w *nativeWindow) startWeb(hwnd uintptr) (*edge.Chromium, bool) {
+	o := w.opts
+	var last error
+	for folder := webTry.Load(); folder < 3; folder++ {
+		for _, wait := range webWaits {
+			if !w.pause(wait) {
+				return w.web, false
+			}
+			c := edge.NewChromium()
+			w.web = c
+			c.DataPath = webFolder(webDir, elevated(), int(folder))
+			c.AdditionalBrowserArgs = browserArgs
+			if o.Source != "" {
+				c.DataPath += "-" + strings.ReplaceAll(o.Source, " ", "-")
+				c.AdditionalBrowserArgs = append([]string{"--auto-select-desktop-capture-source=" + o.Source}, browserArgs[1:]...)
+			}
+			c.SetErrorCallback(func(err error) { last = err; log.Print("webview: ", err) })
+			c.SetPermission(edge.CoreWebView2PermissionKindMicrophone, edge.CoreWebView2PermissionStateAllow)
+			c.SetPermission(edge.CoreWebView2PermissionKindCamera, edge.CoreWebView2PermissionStateAllow)
+			c.MessageCallback = func(s string, _ *edge.ICoreWebView2, _ *edge.ICoreWebView2WebMessageReceivedEventArgs) {
+				var ratio float64
+				if n, _ := fmt.Sscanf(s, "ratio %g", &ratio); n == 1 {
+					w.onRatio(ratio)
+				}
+			}
+			c.ProcessFailedCallback = func(_ *edge.ICoreWebView2, args *edge.ICoreWebView2ProcessFailedEventArgs) {
+				kind, _ := args.GetProcessFailedKind()
+				log.Printf("web process failed: kind %d in %s", kind, o.File)
+				// 0 is the whole browser and 1 this page; the others recover by themselves
+				if kind <= 1 {
+					w.do(w.destroy)
+				}
+			}
+			if embedWeb(c, hwnd) {
+				webTry.Store(folder) // the next windows start with what works
+				return c, true
+			}
+			if !alive(hwnd) {
+				return c, false
+			}
+			log.Printf("web view did not start: %s, folder %s", o.File, filepath.Base(c.DataPath))
+		}
+	}
+	if o.File == "main.html" {
+		fatal(fmt.Errorf("تعذّر تشغيل WebView2، وهو مكوّن من مايكروسوفت يعرض نوافذ البرنامج.\n\nأعد تشغيل الجهاز، ثم افتح البرنامج من جديد. إن تكرر ذلك، فأعد تثبيت WebView2 من موقع مايكروسوفت.\n\n(%s: %v)", version, last))
+	}
+	return w.web, false
+}
+
+var (
+	webTry   atomic.Int32
+	embedWeb = (*edge.Chromium).Embed // replaced in tests
+)
+
+// pause waits while the window goes on answering Windows.
+func (w *nativeWindow) pause(d time.Duration) bool {
+	for end := time.Now().Add(d); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		var m winMsg
+		for {
+			if r, _, _ := user32.NewProc("PeekMessageW").Call(uintptr(unsafe.Pointer(&m)), 0, 0, 0, 1); r == 0 {
+				break
+			}
+			if m.Message == 0x12 { // WM_QUIT, which the caller's loop has to see
+				pPostQuitMessage.Call(0)
+				return false
+			}
+			pTranslateMessage.Call(uintptr(unsafe.Pointer(&m)))
+			pDispatchMessage.Call(uintptr(unsafe.Pointer(&m)))
+		}
+	}
+	return alive(w.hwnd)
+}
+
 func openWindow(o windowOptions) window {
 	w := &nativeWindow{opts: o}
 	go w.run()
@@ -408,40 +503,7 @@ func (w *nativeWindow) run() {
 		}
 	}
 
-	c := edge.NewChromium()
-	w.web = c
-	c.DataPath = webData
-	if o.Source != "" {
-		c.DataPath += "-" + strings.ReplaceAll(o.Source, " ", "-")
-	}
-	c.SetErrorCallback(func(err error) { log.Print("webview: ", err) })
-	c.AdditionalBrowserArgs = browserArgs
-	if o.Source != "" {
-		c.AdditionalBrowserArgs = append([]string{"--auto-select-desktop-capture-source=" + o.Source}, browserArgs[1:]...)
-	}
-	c.SetPermission(edge.CoreWebView2PermissionKindMicrophone, edge.CoreWebView2PermissionStateAllow)
-	c.SetPermission(edge.CoreWebView2PermissionKindCamera, edge.CoreWebView2PermissionStateAllow)
-	c.MessageCallback = func(s string, _ *edge.ICoreWebView2, _ *edge.ICoreWebView2WebMessageReceivedEventArgs) {
-		var ratio float64
-		if n, _ := fmt.Sscanf(s, "ratio %g", &ratio); n == 1 {
-			w.onRatio(ratio)
-		}
-	}
-	c.ProcessFailedCallback = func(_ *edge.ICoreWebView2, args *edge.ICoreWebView2ProcessFailedEventArgs) {
-		kind, _ := args.GetProcessFailedKind()
-		log.Printf("web process failed: kind %d in %s", kind, o.File)
-		// 0 is the whole browser and 1 this page; the others recover by themselves
-		if kind <= 1 {
-			w.do(w.destroy)
-		}
-	}
-	started := c.Embed(hwnd)
-	if !started {
-		log.Print("web view did not start: ", o.File)
-		if o.File == "main.html" && alive(hwnd) {
-			fatal(errors.New("تعذّر تشغيل WebView2. أعد تشغيل الجهاز، ثم افتح البرنامج من جديد."))
-		}
-	}
+	c, started := w.startWeb(hwnd)
 	if alive(hwnd) && !started {
 		pDestroyWindow.Call(hwnd)
 	}
@@ -635,7 +697,7 @@ func runShell(dir string, hidden, replace bool) {
 	openLog(dir)
 	needWebView()
 	appIcon, _, _ = pLoadIcon.Call(instance, 1)
-	webData = filepath.Join(dir, "web")
+	webDir = dir
 	registerClass(classPage, pageProc)
 	registerClass(classTray, trayProc)
 	downloads, err := windows.KnownFolderPath(windows.FOLDERID_Downloads, 0)
