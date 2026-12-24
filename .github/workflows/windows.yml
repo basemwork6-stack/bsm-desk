@@ -1,0 +1,21 @@
+name: windows
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  session:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      - run: ./build.sh
+        shell: bash
+      - run: npm ci
+        working-directory: test
+      - run: node test/win.js
+        env: { APP: dist/BSM-Desk.exe, SHOTS: shots, FAKE_MEDIA: '1' }
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: shots, path: shots }

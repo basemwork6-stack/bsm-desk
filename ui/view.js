@@ -1,0 +1,232 @@
+'use strict';
+let peer;
+let info;
+let perms = { control: false };
+let ended = false;
+let mode = 'dial';
+const video = $('video');
+const area = $('screen');
+
+function overlay(title, detail = '', { pw = false, go = '' } = {}) {
+  $('over').hidden = false;
+  $('title').textContent = title;
+  $('detail').textContent = detail;
+  $('pw').hidden = !pw;
+  $('go').hidden = !go;
+  $('go').textContent = go;
+  if (pw) $('pw').focus();
+}
+
+const STATUS = {
+  waiting: ['بانتظار الموافقة', 'ظهر طلبك على الجهاز الآخر. سيبدأ الاتصال فور الموافقة عليه.'],
+  denied: ['رُفض الاتصال', 'لم يوافق صاحب الجهاز الآخر على الطلب.'],
+  busy: ['الجهاز الآخر مشغول', 'يوجد اتصال آخر به الآن. حاول بعد قليل.'],
+  badpass: ['كلمة المرور غير صحيحة', 'أعد المحاولة.'],
+  nopass: ['لا توجد كلمة مرور لذلك الجهاز', 'اتصل من دون كلمة مرور ليظهر طلبك أمام صاحبه.'],
+  locked: ['محاولات خاطئة كثيرة', 'أوقف الجهاز الآخر الدخول بكلمة المرور لخمس دقائق.'],
+};
+const CLOSED = {
+  offline: ['تعذّر الوصول إلى الجهاز', 'تأكد من الرقم، ومن أن البرنامج مفتوح على الجهاز الآخر ومتصل بالإنترنت أو بالشبكة نفسها.'],
+  denied: STATUS.denied,
+  network: ['تعذّر الاتصال المباشر بين الجهازين', 'إحدى الشبكتين تمنع الاتصال المباشر. جرّب شبكة أخرى لأحد الجهازين.'],
+};
+
+const intro = () => overlay(`الاتصال بالجهاز ${info.peerId.replace(/(\d{3})(?=\d)/g, '$1 ')}`, 'اضغط «اتصال» ليظهر طلبك على الجهاز الآخر، أو أدخل كلمة مروره إن كنت تعرفها.', { pw: true, go: 'اتصال' });
+
+function dial(pw) {
+  mode = 'dial';
+  ended = false;
+  overlay('جارٍ الاتصال…', 'يجري البحث عن الجهاز برقمه.');
+  desk.call('session:dial', pw);
+}
+
+function finish(reason) {
+  if (ended) return;
+  ended = true;
+  if (document.fullscreenElement) document.exitFullscreen();
+  $('bar').hidden = true;
+  $('side').hidden = true;
+  peer?.hangUp?.();
+  peer?.pc.close();
+  const [t, d] = CLOSED[reason] || ['انتهى الاتصال', ''];
+  mode = 'again';
+  overlay(t, d, { go: 'اتصال من جديد' });
+}
+
+function start() {
+  let live = false;
+  peer = new Peer(info);
+  overlay('تمت الموافقة', 'يجري فتح الشاشة…');
+  setupCall(peer);
+  peer.pc.ontrack = ({ track, transceiver }) => { if (transceiver === peer.pc.getTransceivers()[0]) video.srcObject = new MediaStream([track]); };
+  peer.pc.onconnectionstatechange = () => {
+    const s = peer.pc.connectionState;
+    if (s === 'connected') { live = true; clearTimeout(peer.dead); }
+    // The other side restarts the connection; give it time before giving up
+    if (s === 'failed') peer.dead = setTimeout(() => { finish(live ? '' : 'network'); desk.call('session:hangup'); }, live ? 25000 : 12000);
+  };
+  peer.addEventListener('open', () => { $('bar').hidden = false;
+    $('over').hidden = true;
+    if (info.mode === 'control') return area.focus();
+    togglePanel(true);
+    if (info.mode !== 'files') peer.startCall(info.mode === 'video');
+    else if (perms.files) $('pick').focus();
+  });
+  peer.addEventListener('activity', () => { togglePanel(true); });
+  peer.addEventListener('ctl', ({ detail: m }) => {
+    if (m.k === 'info') {
+      perms = m.perms;
+      area.classList.toggle('control', perms.control);
+      for (const id of ['win', 'taskmgr']) $(id).disabled = !perms.control;
+    } else if (m.k === 'switch-ask') askSwap('يطلب الجهاز الآخر أن يتحكم بجهازك. إذا وافقت فسيرى شاشتك ويتحكم بها.', true);
+    else if (m.k === 'nocapture') { togglePanel(true); peer.say('تعذّر على الجهاز الآخر التقاط شاشته', 'sys'); }
+  });
+}
+
+desk.on('signal', (m) => {
+  if (m.type === 'status') {
+    if (m.status === 'accepted') { $('who').textContent = m.name || info.peerId; perms = m.perms; start(); }
+    else if (m.status === 'badpass' || m.status === 'nopass') { mode = 'dial'; overlay(...STATUS[m.status], { pw: true, go: 'اتصال' }); $('pw').select(); }
+    else if (STATUS[m.status]) { mode = 'again'; overlay(...STATUS[m.status], m.status === 'waiting' ? {} : { go: 'محاولة أخرى' }); }
+  } else if (m.type === 'closed') finish(m.reason);
+  else peer?.signal(m).catch(console.error);
+});
+
+$('box').addEventListener('submit', (e) => {
+  e.preventDefault();
+  if (mode === 'again') { if (peer) location.reload(); else { mode = 'dial'; intro(); } return; }
+  dial($('pw').value);
+  $('pw').value = '';
+});
+$('cancel').addEventListener('click', () => desk.call('session:end'));
+$('end').addEventListener('click', () => desk.call('session:end'));
+
+// ---- mouse and keyboard ----
+const can = () => perms.control && !ended && peer && $('over').hidden && !$('confirm').open;
+const send = (m) => peer.send(m);
+
+function spot(e) {
+  const r = area.getBoundingClientRect();
+  if (!video.videoWidth) return null;
+  const k = Math.min(r.width / video.videoWidth, r.height / video.videoHeight);
+  const [w, h] = [video.videoWidth * k, video.videoHeight * k];
+  const x = (e.clientX - r.left - (r.width - w) / 2) / w;
+  const y = (e.clientY - r.top - (r.height - h) / 2) / h;
+  return { x: Math.min(1, Math.max(0, x)), y: Math.min(1, Math.max(0, y)), inside: x >= 0 && x <= 1 && y >= 0 && y <= 1 };
+}
+
+let pending = null;
+const flush = () => { if (pending) { send({ k: 'm', ...pending }); pending = null; } };
+const held = new Set();
+area.addEventListener('pointermove', (e) => {
+  if (!can()) return;
+  const p = spot(e);
+  if (!p || (!p.inside && !held.size)) return;
+  if (!pending) requestAnimationFrame(flush);
+  pending = { x: p.x, y: p.y };
+});
+area.addEventListener('pointerdown', (e) => {
+  if (!can()) return;
+  const p = spot(e);
+  if (!p?.inside) return;
+  e.preventDefault();
+  area.focus();
+  area.setPointerCapture(e.pointerId);
+});
+// mousedown and mouseup, because pointer events fire once when several buttons are held
+area.addEventListener('mousedown', (e) => {
+  if (!can()) return;
+  const p = spot(e);
+  if (!p?.inside) return;
+  e.preventDefault();
+  pending = { x: p.x, y: p.y };
+  flush();
+  held.add(e.button);
+  send({ k: 'b', b: e.button, d: 1 });
+});
+window.addEventListener('mouseup', (e) => {
+  if (!held.delete(e.button) || !can()) return;
+  const p = spot(e);
+  if (p) { pending = { x: p.x, y: p.y }; flush(); }
+  send({ k: 'b', b: e.button, d: 0 });
+});
+area.addEventListener('contextmenu', (e) => e.preventDefault());
+area.addEventListener('wheel', (e) => {
+  if (!can()) return;
+  e.preventDefault();
+  const u = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 800 : 1.2;
+  flush();
+  send({ k: 'w', x: e.deltaX * u, y: e.deltaY * u });
+}, { passive: false });
+for (const type of ['keydown', 'keyup']) {
+  area.addEventListener(type, (e) => {
+    if (!can() || !e.code) return;
+    e.preventDefault();
+    send({ k: 'k', c: e.code, d: type === 'keydown' ? 1 : 0 });
+  });
+}
+const release = () => { held.clear(); if (peer) send({ k: 'up' }); };
+area.addEventListener('blur', release);
+window.addEventListener('blur', release);
+
+const press = (...codes) => {
+  for (const c of codes) send({ k: 'k', c, d: 1 });
+  for (const c of codes.reverse()) send({ k: 'k', c, d: 0 });
+  area.focus();
+};
+$('win').addEventListener('click', () => press('MetaLeft'));
+$('taskmgr').addEventListener('click', () => press('ControlLeft', 'ShiftLeft', 'Escape'));
+
+// ---- toolbar ----
+function togglePanel(on) { $('side').hidden = !on; $('panel').setAttribute('aria-pressed', on); }
+$('panel').addEventListener('click', () => togglePanel($('side').hidden));
+$('quality').addEventListener('change', () => { send({ k: 'quality', q: $('quality').value }); area.focus(); });
+$('full').addEventListener('click', async () => {
+  if (document.fullscreenElement) return document.exitFullscreen();
+  await document.documentElement.requestFullscreen();
+  // Alt+Tab, the Windows key and Esc go to the other computer while full screen
+  await navigator.keyboard?.lock?.().catch(() => {});
+  area.focus();
+});
+document.addEventListener('fullscreenchange', () => {
+  $('full').textContent = document.fullscreenElement ? 'خروج من ملء الشاشة' : 'ملء الشاشة';
+  desk.call('session:fullscreen', !!document.fullscreenElement);
+  if (!document.fullscreenElement) navigator.keyboard?.unlock?.();
+});
+
+let asked = false;
+function askSwap(text, byPeer) { asked = byPeer; release(); $('confirmtext').textContent = text; if (!$('confirm').open) $('confirm').showModal(); }
+$('swap').addEventListener('click', () => askSwap('سيرى الجهاز الآخر شاشتك ويتحكم بجهازك، وينتهي تحكمك به.', false));
+$('no').addEventListener('click', () => $('confirm').close());
+$('confirm').addEventListener('close', () => { if (asked) send({ k: 'switch-no' }); asked = false; });
+$('yes').addEventListener('click', async () => {
+  asked = false;
+  $('confirm').close();
+  const token = await desk.call('switch:grant');
+  if (token) send({ k: 'switch-token', token });
+});
+
+let depth = 0;
+const hasFiles = (e) => e.dataTransfer?.types.includes('Files') && peer && $('over').hidden;
+window.addEventListener('dragenter', (e) => { if (hasFiles(e)) { depth++; $('drop').hidden = false; } });
+window.addEventListener('dragleave', () => { if (--depth <= 0) { depth = 0; $('drop').hidden = true; } });
+window.addEventListener('dragover', (e) => e.preventDefault());
+window.addEventListener('drop', (e) => { e.preventDefault(); depth = 0; $('drop').hidden = true; if (hasFiles(e)) peer.sendFiles([...e.dataTransfer.files]); });
+
+setInterval(async () => {
+  if (!peer || ended || $('bar').hidden) return;
+  let fps = 0;
+  let rtt = 0;
+  for (const r of (await peer.pc.getStats()).values()) {
+    if (r.type === 'inbound-rtp' && r.kind === 'video' && r.mid === peer.pc.getTransceivers()[0].mid) fps = Math.round(r.framesPerSecond || 0);
+    if (r.type === 'candidate-pair' && r.nominated && r.currentRoundTripTime) rtt = Math.round(r.currentRoundTripTime * 1000);
+  }
+  $('stats').textContent = info.mode === 'control' ? `${rtt} ms · ${fps} fps` : `${rtt} ms`;
+}, 2000);
+
+desk.call('session:info').then((i) => {
+  info = i;
+  document.body.classList.toggle('talk', i.mode !== 'control');
+  for (const e of document.querySelectorAll('.only-control')) e.hidden = i.mode !== 'control';
+  if (i.hasToken) dial(); else intro();
+});

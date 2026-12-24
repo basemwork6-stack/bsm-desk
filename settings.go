@@ -1,0 +1,79 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+)
+
+type perms struct {
+	Control   bool `json:"control"`
+	Clipboard bool `json:"clipboard"`
+	Files     bool `json:"files"`
+}
+
+type recent struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+type settings struct {
+	file            string
+	Name            string   `json:"name"`
+	PasswordHash    string   `json:"passwordHash"`
+	AskWithPassword bool     `json:"askWithPassword"`
+	Perms           perms    `json:"perms"`
+	Autostart       bool     `json:"autostart"`
+	Recents         []recent `json:"recents"`
+	Server          string   `json:"server"`
+	Key             string   `json:"key"`
+	TrayHintShown   bool     `json:"trayHintShown"`
+}
+
+func loadSettings(dir string) *settings {
+	s := &settings{file: filepath.Join(dir, "settings.json"), Perms: perms{true, true, true}}
+	data, err := os.ReadFile(s.file)
+	if err == nil {
+		err = json.Unmarshal(data, s)
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		// Keep a damaged file: it holds this device's number
+		os.WriteFile(s.file+".bad", data, 0o600)
+	}
+	if s.Recents == nil {
+		s.Recents = []recent{}
+	}
+	return s
+}
+
+func (s *settings) save() {
+	data, _ := json.MarshalIndent(s, "", "  ")
+	os.MkdirAll(filepath.Dir(s.file), 0o700)
+	if os.WriteFile(s.file+".tmp", data, 0o600) == nil {
+		os.Rename(s.file+".tmp", s.file)
+	}
+}
+
+// loadKey returns this device's key pair, making one on the first run.
+func (s *settings) loadKey() (*keyPair, error) {
+	if sealed, err := b64.DecodeString(s.Key); err == nil && len(sealed) > 0 {
+		if raw, err := unseal(sealed); err == nil {
+			if k, err := newKeyPair(raw); err == nil {
+				return k, nil
+			}
+		}
+		// Copied from another computer or user: this one gets its own number
+	}
+	k, err := newKeyPair(nil)
+	if err != nil {
+		return nil, err
+	}
+	sealed, err := seal(k.priv.Bytes())
+	if err != nil {
+		return nil, err
+	}
+	s.Key = b64.EncodeToString(sealed)
+	s.save()
+	return k, nil
+}

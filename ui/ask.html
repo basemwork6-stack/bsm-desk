@@ -1,0 +1,8 @@
+<!doctype html><html lang="ar" dir="rtl" translate="no"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src blob: mediastream:; connect-src 'self'"><title>طلب اتصال</title><link rel="stylesheet" href="style.css"></head>
+<body><div class="pad"><h2 id="title"></h2><div><div class="bigid num" id="id"></div><p id="name"></p></div>
+<p class="mute">وافق فقط إذا كنت تعرف صاحب هذا الرقم وتتوقع اتصاله.</p>
+<div><label class="check only-control"><input type="checkbox" data-perm="control"><span>التحكم بالفأرة ولوحة المفاتيح</span></label>
+<label class="check"><input type="checkbox" data-perm="files"><span>إرسال الملفات إلى هذا الجهاز</span></label>
+<label class="check only-control"><input type="checkbox" data-perm="clipboard"><span>مشاركة النص المنسوخ</span></label></div>
+<div class="actions"><button id="no">رفض <span class="num" id="left"></span></button><button class="primary" id="yes" disabled>موافقة</button></div></div>
+<script src="bridge.js"></script><script src="ask.js"></script></body></html>

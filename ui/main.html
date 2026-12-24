@@ -1,0 +1,29 @@
+<!doctype html><html lang="ar" dir="rtl" translate="no"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src blob: mediastream:; connect-src 'self'"><title>BSM Desk</title><link rel="stylesheet" href="style.css"></head>
+<body class="main">
+<header><strong>BSM Desk</strong><nav role="tablist"><button role="tab" data-tab="home" aria-selected="true">الاتصال</button><button role="tab" data-tab="prefs" aria-selected="false">الإعدادات</button></nav><span class="status" id="status" role="status"></span></header>
+<main>
+<section id="home">
+  
+  <div class="two">
+    <div class="card"><h2>رقم هذا الجهاز</h2><div class="bigid num" id="myid">…</div><p class="mute">أعطِ هذا الرقم لمن تريد أن يتصل بك. سيظهر لك طلب، ولن يرى شاشتك قبل أن توافق.</p><div class="row"><button id="copy">نسخ الرقم</button></div></div>
+    <form class="card" id="dial"><h2>الاتصال بجهاز آخر</h2><input id="peer" inputmode="numeric" autocomplete="off" placeholder="000 000 000" aria-label="رقم الجهاز الآخر" maxlength="13"><button class="primary" data-mode="control">التحكم بالجهاز</button><div class="modes"><button data-mode="video">مكالمة فيديو</button><button data-mode="voice">مكالمة صوتية</button><button data-mode="files">إرسال ملفات</button></div><p class="err" id="dialerr" role="alert"></p></form>
+  </div>
+  <div class="list" id="recentbox" hidden><h2>أجهزة اتصلت بها</h2><ul id="recents"></ul></div>
+</section>
+<section id="prefs" hidden>
+  
+  <form class="card" id="pwform"><h2>الدخول بكلمة مرور</h2><div class="form"><p class="mute">تتيح لك الدخول إلى هذا الجهاز وأنت بعيد عنه. من يعرف الرقم وكلمة المرور يستطيع الدخول.</p>
+    <p id="pwstate"></p>
+    <div class="row"><input type="password" id="pw" autocomplete="new-password" placeholder="كلمة مرور من 8 أحرف على الأقل" aria-label="كلمة المرور الجديدة"><button class="primary">حفظ</button><button type="button" class="danger" id="pwclear">إلغاء كلمة المرور</button></div>
+    <p class="err" id="pwerr" role="alert"></p>
+    <label class="check"><input type="checkbox" id="askpw"><span>اطلب موافقتي حتى عند إدخال كلمة المرور الصحيحة</span></label></div></form>
+  <div class="card"><h2>ما يُسمح به للمتصل بهذا الجهاز</h2>
+    <label class="check"><input type="checkbox" data-perm="control"><span>التحكم بالفأرة ولوحة المفاتيح</span></label>
+    <label class="check"><input type="checkbox" data-perm="files"><span>إرسال الملفات إلى هذا الجهاز</span></label>
+    <label class="check"><input type="checkbox" data-perm="clipboard"><span>مشاركة النص المنسوخ</span></label></div>
+  <div class="card"><h2>عام</h2><div class="form"><label for="name">اسم هذا الجهاز</label><input id="name" maxlength="60">
+    <label class="check"><input type="checkbox" id="autostart"><span>تشغيل البرنامج مع بدء ويندوز</span></label><div class="row"><p class="mute num grow" id="version"></p><button type="button" id="logs">فتح مجلد سجل الأعطال</button></div></div></div>
+  <form class="card" id="serverform"><h2>خادم الأرقام</h2><div class="form"><p class="mute">للأجهزة البعيدة فقط. الأجهزة على الشبكة نفسها تتصل من دونه. اتركه فارغًا لاستخدام خادم البرنامج.</p>
+    <label for="server">عنوان الخادم</label><div class="row"><input class="num" id="server" autocomplete="off" spellcheck="false" placeholder="wss://"><button>حفظ</button></div><p class="err" id="servererr" role="alert"></p></div></form>
+</section>
+</main><script src="bridge.js"></script><script src="main.js"></script></body></html>

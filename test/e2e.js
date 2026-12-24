@@ -1,0 +1,261 @@
+'use strict';
+// Two copies of the program on two virtual screens, with their pages in a real
+// Chromium started with the same switches as on Windows. Needs Xvfb, openbox, xdotool, xev, xclip.
+const { spawn, execFileSync } = require('node:child_process');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const readline = require('node:readline');
+const assert = require('node:assert');
+const { chromium } = require('playwright-core');
+
+const SERVER = process.env.SERVER || '';
+const D = Number(process.env.DISPLAY_BASE || 81);
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bsm2-'));
+const shots = process.env.SHOTS || root;
+fs.mkdirSync(shots, { recursive: true });
+const procs = [];
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (what, fn, ms = 15000) => {
+  const end = Date.now() + ms;
+  for (;;) { const v = await fn(); if (v) return v; if (Date.now() > end) throw new Error(`timeout: ${what}`); await sleep(100); }
+};
+const step = (t) => console.log(`ok  ${t}`);
+
+async function machine(name, display) {
+  procs.push(spawn('Xvfb', [display, '-screen', '0', '1280x800x24'], { stdio: 'ignore' }));
+  await sleep(600);
+  const env = { ...process.env, DISPLAY: display, LC_ALL: 'C.UTF-8', BSM_DOWNLOADS: path.join(root, name) };
+  procs.push(spawn('openbox', [], { env, stdio: 'ignore' }));
+  const dir = path.join(root, `${name}-data`);
+  fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ name, server: SERVER, perms: { control: true, clipboard: true, files: true } }));
+  const browser = await chromium.launch({
+    headless: false, env, executablePath: process.env.CHROME,
+    args: ['--no-sandbox', '--auto-select-desktop-capture-source=creen', '--lang=en-US', ...(process.env.REAL_SCREEN ? [] : ['--use-fake-device-for-media-stream']), '--autoplay-policy=no-user-gesture-required',
+      '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--disable-features=WebRtcHideLocalIpsWithMdns,CalculateNativeWinOcclusion'],
+  });
+  const ctx = await browser.newContext({ viewport: null, permissions: ['microphone', 'camera'] });
+  const child = spawn(process.env.APP, ['-data', dir], { env, stdio: ['pipe', 'pipe', 'inherit'] });
+  procs.push(child);
+  const pages = new Map();
+  const tell = (m) => child.stdin.write(`${JSON.stringify(m)}\n`);
+  readline.createInterface({ input: child.stdout }).on('line', (line) => {
+    const m = JSON.parse(line);
+    if (m.op === 'open') {
+      pages.set(m.id, (async () => {
+        const p = await ctx.newPage();
+        p.file = m.file;
+        if (!process.env.REAL_SCREEN) await p.setViewportSize({ width: m.w, height: m.h });
+        await p.exposeFunction('__post', (raw) => tell({ op: 'call', id: m.id, raw }));
+        p.on('close', () => { pages.delete(m.id); tell({ op: 'closed', id: m.id }); });
+        p.on('pageerror', (e) => console.log(`[${name} ${m.file}]`, e.message));
+        if (process.env.DEBUG) p.on('console', (c) => console.log(`[${name} ${m.file}]`, c.text()));
+        p.cdp = await ctx.newCDPSession(p);
+        await p.goto(m.url);
+        p.up = true;
+        return p;
+      })());
+    } else {
+      pages.get(m.id)?.then(async (p) => {
+        if (m.op === 'eval') await p.cdp.send('Runtime.evaluate', { expression: m.js, userGesture: !!m.gesture });
+        if (m.op === 'close') await p.close();
+      }).catch(() => {});
+    }
+  });
+  const page = (file) => until(`${name} ${file}`, async () => {
+    for (const x of pages.values()) { const p = await x; if (p.file === file && !p.isClosed()) return p; }
+  });
+  const main = await page('main.html');
+  await main.waitForFunction(() => /\d/.test(document.getElementById('myid').textContent));
+  if (SERVER) await main.waitForFunction(() => document.getElementById('status').textContent === 'متصل بالإنترنت');
+  return { name, display, env, dir, main, page, id: (await main.textContent('#myid')).replace(/\s/g, ''), inbox: path.join(root, name, 'BSM Desk'), count: () => pages.size };
+}
+const sh = (m, cmd, ...a) => execFileSync(cmd, a, { env: m.env, input: m.input }).toString();
+
+(async () => {
+  const [A, B] = await Promise.all([machine('A', `:${D}`), machine('B', `:${D + 1}`)]);
+  step(SERVER ? 'both online through the server' : 'both ready, no server at all');
+  await A.main.screenshot({ path: `${shots}/main.png` });
+  await A.main.click('[data-tab=prefs]');
+  await A.main.screenshot({ path: `${shots}/prefs.png` });
+  await A.main.click('[data-tab=home]');
+
+  const call = async (from, to, { pw, mode = 'control' } = {}) => {
+    await from.main.fill('#peer', to.id);
+    await from.main.click(`#dial [data-mode=${mode}]`);
+    const v = await from.page('view.html');
+    await v.waitForSelector('#go:visible');
+    if (pw) await v.fill('#pw', pw);
+    await v.click('#go');
+    return v;
+  };
+  const live = (v) => v.waitForFunction(() => document.getElementById('over').hidden && document.getElementById('video').videoWidth > 0);
+  const title = (v, t) => v.waitForFunction((x) => document.getElementById('title').textContent.includes(x), t);
+  const accept = async (m, shot) => { const q = await m.page('ask.html'); await q.waitForSelector('#yes:enabled'); if (shot) await q.screenshot({ path: `${shots}/${shot}.png` }); await q.click('#yes'); return m.page('host.html'); };
+  const gone = (m) => until('windows closed', () => m.count() === 1);
+
+  let v = await call(A, B);
+  const q = await B.page('ask.html');
+  await q.waitForSelector('#yes:enabled');
+  await q.click('#no');
+  await title(v, 'رُفض');
+  await v.click('#cancel');
+  await gone(A);
+  step('refused request shows nothing');
+
+  v = await call(A, B);
+  let h = await accept(B, 'ask');
+  await live(v);
+  step(`screen arrives: ${await v.evaluate(() => `${video.videoWidth}x${video.videoHeight}`)}`);
+
+  if (process.env.REAL_SCREEN) { await sleep(2500); await v.screenshot({ path: `${shots}/real.png` }); return; }
+  const log = path.join(root, 'xev.log');
+  procs.push(spawn('sh', ['-c', `exec xev -geometry 600x500+100+100 > ${log}`], { env: B.env }));
+  await sleep(900);
+  const at = (fx, fy) => v.evaluate(([x, y]) => {
+    const r = document.getElementById('screen').getBoundingClientRect();
+    const k = Math.min(r.width / video.videoWidth, r.height / video.videoHeight);
+    return [r.left + r.width / 2 + (x - 0.5) * video.videoWidth * k, r.top + r.height / 2 + (y - 0.5) * video.videoHeight * k];
+  }, [fx, fy]);
+  await v.bringToFront();
+  await v.mouse.move(...await at(0.25, 0.4));
+  await sleep(400);
+  const [, mx, my] = sh(B, 'xdotool', 'getmouselocation').match(/x:(\d+) y:(\d+)/).map(Number);
+  assert.ok(Math.abs(mx - 320) <= 3 && Math.abs(my - 320) <= 3, `mouse at ${mx},${my}`);
+  await v.mouse.down(); await v.mouse.up();
+  await v.mouse.wheel(0, 200);
+  await v.keyboard.press('KeyG');
+  await v.keyboard.press('Shift+ArrowLeft');
+  await v.keyboard.down('KeyH');
+  await sleep(300);
+  await v.evaluate(() => document.getElementById('screen').blur());
+  await sleep(700);
+  const seen = fs.readFileSync(log, 'utf8');
+  for (const need of ['ButtonPress', 'ButtonRelease', 'button 5', 'keysym 0x67, g', 'Shift_L', 'Left']) assert.ok(seen.includes(need), `missing ${need}`);
+  assert.ok(/KeyRelease[^\n]*\n[^\n]*\n[^\n]*keysym 0x68, h/.test(seen), 'stuck key');
+  await v.keyboard.up('KeyH');
+  step('mouse, wheel, keyboard, no stuck keys');
+
+  await v.click('#panel');
+  await v.fill('#text', 'مرحبا'); await v.press('#text', 'Enter');
+  await h.waitForFunction(() => document.getElementById('log').textContent.includes('مرحبا'));
+  const copy = spawn('xclip', ['-selection', 'clipboard'], { env: B.env }); copy.stdin.end('نص منسوخ'); procs.push(copy);
+  await until('clipboard', () => { try { return sh(A, 'xclip', '-o', '-selection', 'clipboard') === 'نص منسوخ'; } catch { return false; } });
+  step('chat and clipboard');
+
+  const big = path.join(root, 'ملف كبير.bin');
+  fs.writeFileSync(big, crypto.randomBytes(45 * 1048576 + 123));
+  const empty = path.join(root, 'empty.txt');
+  fs.writeFileSync(empty, '');
+  const sha = (f) => crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex');
+  const t0 = Date.now();
+  await v.setInputFiles('#files', [big, empty]);
+  const inB = path.join(B.inbox, 'ملف كبير.bin');
+  await until('files to B', () => fs.existsSync(path.join(B.inbox, 'empty.txt')) && !fs.existsSync(`${inB}.part`), 40000);
+  const secs = (Date.now() - t0) / 1000;
+  assert.equal(sha(inB), sha(big));
+  await h.setInputFiles('#files', [big]);
+  const inA = path.join(A.inbox, 'ملف كبير.bin');
+  await until('file to A', () => fs.existsSync(inA) && fs.statSync(inA).size === fs.statSync(big).size, 40000);
+  assert.equal(sha(inA), sha(big));
+  step(`files both ways, identical (45 MB in ${secs.toFixed(1)}s)`);
+
+  const flowing = (w) => w.waitForFunction(async () => {
+    let [a, f] = [0, 0];
+    for (const r of (await peer.pc.getStats()).values()) {
+      if (r.type === 'inbound-rtp' && r.kind === 'audio') a = r.totalAudioEnergy;
+      if (r.type === 'inbound-rtp' && r.mid === peer.pc.getTransceivers()[2].mid) f = r.framesDecoded;
+    }
+    return a > 0 && f > 5;
+  });
+  const silent = async (w) => assert.equal(await w.evaluate(() => peer.pc.getSenders().slice(1).some((x) => x.track)), false);
+  await v.click('#callvideo');
+  await h.waitForSelector('#callyes:visible');
+  await silent(h);
+  await h.click('#callyes');
+  await Promise.all([flowing(v), flowing(h)]);
+  await v.screenshot({ path: `${shots}/view.png` });
+  await h.screenshot({ path: `${shots}/host.png` });
+  await h.click('#hang');
+  await v.waitForSelector('#callvoice:visible');
+  await sleep(200);
+  await silent(v); await silent(h);
+  step('call during a session');
+
+  await h.click('#control');
+  await sleep(400);
+  const before = sh(B, 'xdotool', 'getmouselocation');
+  await v.evaluate(() => peer.send({ k: 'm', x: 0.9, y: 0.1 }));
+  await sleep(400);
+  assert.equal(sh(B, 'xdotool', 'getmouselocation'), before);
+  step('host can take control away');
+
+  await h.click('#swap');
+  await v.waitForSelector('#yes:visible');
+  await v.click('#yes');
+  await gone(A).catch(() => {});
+  v = await B.page('view.html');
+  await live(v);
+  h = await A.page('host.html');
+  assert.equal(await h.isChecked('#control'), true);
+  step('roles switched');
+  await h.click('#end');
+  await title(v, 'انتهى');
+  await v.click('#cancel');
+  await gone(B);
+
+  await B.main.click('[data-tab=prefs]');
+  await B.main.fill('#pw', 'long-password');
+  await B.main.click('#pwform button.primary');
+  await B.main.waitForFunction(() => document.getElementById('pwstate').textContent.includes('مفعّلة'));
+  v = await call(A, B, { pw: 'wrong-password' });
+  await title(v, 'غير صحيحة');
+  await v.fill('#pw', 'long-password');
+  await v.click('#go');
+  await live(v);
+  await v.click('#end');
+  await gone(A); await gone(B);
+  step('password entry, wrong one refused');
+
+  // straight from the first screen: a video call without showing any screen
+  v = await call(A, B, { mode: 'video' });
+  h = await accept(B, 'ask-call');
+  await Promise.all([flowing(v), flowing(h)]);
+  assert.equal(await h.evaluate(() => !!peer.pc.getSenders()[0].track), false);
+  const pos = sh(B, 'xdotool', 'getmouselocation');
+  await v.evaluate(() => peer.send({ k: 'm', x: 0.9, y: 0.1 }));
+  await sleep(300);
+  assert.equal(sh(B, 'xdotool', 'getmouselocation'), pos);
+  await v.screenshot({ path: `${shots}/talk.png` });
+  await v.click('#end');
+  await gone(A); await gone(B);
+  step('video call from the first screen, no screen or control');
+
+  v = await call(A, B, { mode: 'files' });
+  h = await accept(B);
+  await v.waitForSelector('#pick:visible');
+  await v.setInputFiles('#files', [empty]);
+  await until('file', () => fs.existsSync(path.join(B.inbox, 'empty (1).txt')));
+  await v.click('#end');
+  await gone(A); await gone(B);
+  step('files from the first screen');
+
+  // with a password nobody is there to agree, so the microphone stays off
+  v = await call(A, B, { mode: 'voice', pw: 'long-password' });
+  h = await B.page('host.html');
+  await h.waitForSelector('#callyes:visible');
+  await silent(h);
+  await v.click('#end');
+  await gone(A); await gone(B);
+  step('password never opens the microphone');
+
+  v = await call(A, { id: '999999999' });
+  await title(v, 'تعذّر الوصول');
+  step('unknown number is reported');
+  console.log('ALL PASSED');
+})().catch((e) => { console.error('FAILED', e); process.exitCode = 1; }).finally(() => {
+  for (const p of procs) p.kill();
+  setTimeout(() => process.exit(), 800);
+});

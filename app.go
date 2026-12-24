@@ -1,0 +1,804 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"log"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+	"unicode/utf8"
+)
+
+const (
+	version = "2.0.1"
+	askTimeout = 60 * time.Second
+	maxClip    = 60000
+)
+
+// defaultServer is set at build time: -ldflags "-X main.defaultServer=wss://..."
+var defaultServer string
+
+var stunServers = []any{map[string]any{"urls": []string{"stun:stun.l.google.com:19302", "stun:stun.cloudflare.com:3478"}}}
+
+// window is one native window showing one of the pages in ui/.
+type window interface {
+	Eval(js string)
+	EvalWithGesture(js string)
+	Show()
+	Close()
+	SetFullscreen(on bool)
+}
+
+type windowOptions struct {
+	File, Title   string
+	Width, Height int
+	Corner        bool // bottom corner of the screen
+	OnTop, Fixed  bool
+	Hidden        bool
+	KeepOnClose   bool // closing only hides it
+	URL           string
+	OnCall        func(raw string)
+	OnClosed      func()
+}
+
+// session is one window's work: being asked, being viewed, or viewing.
+type session struct {
+	kind     string // main, ask, host, view
+	win      window
+	token    string
+	peerID   string
+	name     string
+	mode     string // control, voice, video, files
+	perms    perms
+	link     *link
+	grant    string // one-time token to present when dialing
+	accepted bool
+	byPerson bool // accepted by a click, not by password
+	checking bool
+	timer    *time.Timer
+	clip     string
+	clipOn   bool
+	files    *receiver
+}
+
+type grant struct {
+	peerID string
+	until  time.Time
+}
+
+// app holds all state. Everything in it is touched only from its own loop.
+type app struct {
+	jobs      chan func()
+	set       *settings
+	keys      *keyPair
+	id        string
+	hub       *hub
+	lan       *lanTransport
+	server    atomic.Pointer[serverTransport]
+	online    bool
+	ice       []any
+	main      *session
+	incoming  *session
+	views     map[*session]bool
+	grants    map[string]grant
+	fails     int
+	lockUntil time.Time
+	input     *injector
+	web       *webServer
+	downloads string
+	quitting  bool
+	tokens    sync.Map // window token -> *session
+}
+
+func newApp(dataDir, downloads string) (*app, error) {
+	a := &app{jobs: make(chan func(), 256), views: map[*session]bool{}, grants: map[string]grant{}, input: newInjector(), downloads: downloads}
+	a.set = loadSettings(dataDir)
+	var err error
+	if a.keys, err = a.set.loadKey(); err != nil {
+		return nil, err
+	}
+	if a.id, err = deriveID(a.keys.pub); err != nil {
+		return nil, err
+	}
+	if a.web, err = startWeb(a); err != nil {
+		return nil, err
+	}
+	a.hub = newHub(a.id, a.keys, a.send, a.post)
+	a.hub.onIncoming = a.onIncoming
+	a.lan = newLanTransport(a.id, a.hub.Receive)
+	go func() {
+		for f := range a.jobs {
+			f()
+		}
+	}()
+	a.post(a.connectServer)
+	go a.watchClipboard()
+	return a, nil
+}
+
+func (a *app) post(f func()) { a.jobs <- f }
+
+func (a *app) send(to string, m wireMsg) {
+	a.lan.Send(to, m)
+	if s := a.server.Load(); s != nil {
+		s.Send(to, m)
+	}
+}
+
+func (a *app) connectServer() {
+	if s := a.server.Swap(nil); s != nil {
+		s.Stop()
+	}
+	a.online, a.ice = false, nil
+	if u := a.serverURL(); u != "" {
+		var t *serverTransport
+		t = newServerTransport(u, a.id, a.hub.Receive, func(on bool, ice []any) {
+			a.post(func() {
+				if a.server.Load() == t {
+					a.online, a.ice = on, ice
+					a.refresh()
+				}
+			})
+		})
+		a.server.Store(t)
+	}
+	a.refresh()
+}
+
+func (a *app) serverURL() string {
+	if a.set.Server != "" {
+		return a.set.Server
+	}
+	return defaultServer
+}
+
+var reLocalHost = regexp.MustCompile(`^(localhost|[\d.]+)(:|/|$)`)
+
+func normalizeServer(t string) (string, error) {
+	t = strings.TrimSpace(t)
+	if t == "" {
+		return "", nil
+	}
+	if !strings.HasPrefix(t, "ws://") && !strings.HasPrefix(t, "wss://") {
+		scheme := "wss://"
+		if reLocalHost.MatchString(t) {
+			scheme = "ws://"
+		}
+		t = scheme + strings.TrimPrefix(strings.TrimPrefix(t, "https://"), "http://")
+	}
+	u, err := url.Parse(t)
+	if err != nil || u.Host == "" {
+		return "", errors.New("bad address")
+	}
+	return u.String(), nil
+}
+
+func (a *app) deviceName() string {
+	if a.set.Name != "" {
+		return a.set.Name
+	}
+	h, _ := os.Hostname()
+	return h
+}
+
+func (a *app) state() map[string]any {
+	return map[string]any{
+		"id": a.id, "online": a.online, "configured": a.serverURL() != "", "name": a.deviceName(),
+		"hasPassword": a.set.PasswordHash != "", "askWithPassword": a.set.AskWithPassword, "perms": a.set.Perms,
+		"autostart": a.set.Autostart, "recents": a.set.Recents, "server": a.set.Server, "version": version,
+	}
+}
+
+func (a *app) refresh() {
+	if a.main != nil {
+		a.main.push("state", a.state())
+	}
+	tip := "BSM Desk – " + a.id
+	if a.incoming != nil && a.incoming.accepted {
+		tip = "BSM Desk – الجهاز " + a.incoming.peerID + " متصل بك"
+	}
+	shellTooltip(tip)
+}
+
+func jsValue(v any) string { b, _ := json.Marshal(v); return string(b) }
+
+func (s *session) push(event string, data any) {
+	if s.win != nil {
+		s.win.Eval("window.__event(" + jsValue(event) + "," + jsValue(data) + ")")
+	}
+}
+
+// open creates the session's window; its page talks back through dispatch.
+func (a *app) open(s *session, o windowOptions) {
+	s.token = randomHex(24)
+	a.tokens.Store(s.token, s)
+	o.URL = a.web.url(s.token, o.File)
+	o.OnCall = func(raw string) { a.post(func() { a.dispatch(s, raw) }) }
+	closed := o.OnClosed
+	o.OnClosed = func() {
+		a.post(func() {
+			a.tokens.Delete(s.token)
+			s.win = nil
+			a.cleanup(s)
+			if closed != nil {
+				closed()
+			}
+		})
+	}
+	s.win = openWindow(o)
+}
+
+func (a *app) cleanup(s *session) {
+	s.clipOn = false
+	if s.files != nil {
+		s.files.abortAll()
+	}
+}
+
+func (a *app) showMain() {
+	if a.main != nil && a.main.win != nil {
+		a.main.win.Show()
+		return
+	}
+	a.main = &session{kind: "main"}
+	a.open(a.main, windowOptions{File: "main.html", Title: "BSM Desk", Width: 900, Height: 640, KeepOnClose: true})
+}
+
+func (a *app) quit() {
+	a.quitting = true
+	if a.incoming != nil && a.incoming.link != nil {
+		a.incoming.link.Close("ended")
+	}
+	for s := range a.views {
+		if s.link != nil {
+			s.link.Close("ended")
+		}
+	}
+	a.input.releaseAll()
+	time.Sleep(200 * time.Millisecond) // let the goodbyes leave
+}
+
+// ---------- this computer is being contacted ----------
+
+func (a *app) onIncoming(l *link) {
+	// Callers that never get in don't stay connected
+	idle := time.AfterFunc(2*time.Minute, func() {
+		a.post(func() {
+			if a.incoming == nil || a.incoming.link != l {
+				l.Close("idle")
+			}
+		})
+	})
+	checking := false
+	l.onMessage = func(m message) {
+		if m.str("type") == "connect" {
+			if !checking && (a.incoming == nil || a.incoming.link != l) {
+				a.onConnect(l, m, &checking)
+			}
+		} else if a.incoming != nil && a.incoming.link == l && a.incoming.accepted {
+			a.incoming.push("signal", m)
+		}
+	}
+	l.onClose = func(string) {
+		idle.Stop()
+		if a.incoming != nil && a.incoming.link == l {
+			a.endIncoming()
+		}
+	}
+}
+
+func clip(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n])
+	}
+	return s
+}
+
+func (a *app) onConnect(l *link, m message, checking *bool) {
+	reply := func(st string) { l.Send(message{"type": "status", "status": st}) }
+	if a.incoming != nil {
+		reply("busy")
+		return
+	}
+	s := &session{link: l, peerID: l.peerID, name: clip(m.str("name"), 60), mode: m.str("mode"), perms: a.set.Perms}
+	switch s.mode {
+	case "voice", "video", "files":
+		s.perms.Control, s.perms.Clipboard = false, false
+	default:
+		s.mode = "control"
+	}
+	if g, ok := a.grants[m.str("token")]; ok && g.peerID == l.peerID && time.Now().Before(g.until) {
+		delete(a.grants, m.str("token"))
+		s.perms.Control = true
+		a.accept(s)
+		return
+	}
+	pw := clip(m.str("password"), 200)
+	if pw == "" {
+		a.ask(s)
+		return
+	}
+	if a.set.PasswordHash == "" {
+		reply("nopass")
+		return
+	}
+	if time.Now().Before(a.lockUntil) {
+		reply("locked")
+		return
+	}
+	// Counted before the slow check, so parallel guesses can't slip through
+	if a.fails++; a.fails >= 5 {
+		a.fails, a.lockUntil = 0, time.Now().Add(5*time.Minute)
+	}
+	*checking = true
+	stored := a.set.PasswordHash
+	go func() {
+		ok := checkPassword(pw, stored)
+		a.post(func() {
+			*checking = false
+			switch {
+			case !ok:
+				reply("badpass")
+			case l.isClosed():
+			case a.incoming != nil:
+				reply("busy")
+			default:
+				a.fails, a.lockUntil = 0, time.Time{}
+				if a.set.AskWithPassword {
+					a.ask(s)
+				} else {
+					a.accept(s)
+				}
+			}
+		})
+	}()
+}
+
+func (a *app) ask(s *session) {
+	s.kind = "ask"
+	a.incoming = s
+	decline := func() {
+		if a.incoming == s && !s.accepted {
+			s.link.Send(message{"type": "status", "status": "denied"})
+			s.link.Close("denied")
+		}
+	}
+	s.timer = time.AfterFunc(askTimeout, func() { a.post(decline) })
+	a.open(s, windowOptions{File: "ask.html", Title: "طلب اتصال", Width: 440, Height: 440, Corner: true, OnTop: true, Fixed: true, OnClosed: decline})
+	s.link.Send(message{"type": "status", "status": "waiting"})
+	a.refresh()
+}
+
+func (a *app) accept(s *session) {
+	if s.timer != nil {
+		s.timer.Stop()
+	}
+	askWin := s.win
+	h := &session{kind: "host", link: s.link, peerID: s.peerID, name: s.name, mode: s.mode, perms: s.perms, accepted: true, byPerson: s.byPerson}
+	s.accepted = true
+	a.incoming = h
+	if askWin != nil {
+		askWin.Close()
+	}
+	title := "الجهاز " + s.peerID + " متصل بك"
+	// Always visible while someone is connected; closing it ends the session.
+	a.open(h, windowOptions{File: "host.html", Title: title, Width: 370, Height: 600, Corner: true, OnTop: true, OnClosed: func() { h.link.Close("ended") }})
+	h.link.Send(message{"type": "status", "status": "accepted", "name": a.deviceName(), "perms": h.perms})
+	a.refresh()
+}
+
+func (a *app) endIncoming() {
+	s := a.incoming
+	a.incoming = nil
+	if s.timer != nil {
+		s.timer.Stop()
+	}
+	if s.accepted {
+		a.input.releaseAll()
+	}
+	a.cleanup(s)
+	if s.win != nil {
+		s.win.Close()
+	}
+	a.refresh()
+}
+
+// ---------- this computer contacts another ----------
+
+func (a *app) connectTo(peerID, mode, token string) string {
+	if !reID.MatchString(peerID) {
+		return "رقم الجهاز مكوّن من 9 أرقام"
+	}
+	if peerID == a.id {
+		return "هذا رقم جهازك أنت. أدخل رقم الجهاز الآخر"
+	}
+	for s := range a.views {
+		if s.peerID != peerID || s.win == nil {
+			continue
+		}
+		if s.link != nil && s.link.isClosed() {
+			s.win.Close()
+		} else {
+			s.win.Show()
+			return ""
+		}
+	}
+	s := &session{kind: "view", peerID: peerID, mode: mode, grant: token}
+	a.views[s] = true
+	o := windowOptions{File: "view.html", Title: peerID + " – BSM Desk", Width: 1180, Height: 760}
+	if mode != "control" {
+		o.Width, o.Height = 460, 680
+	}
+	o.OnClosed = func() {
+		delete(a.views, s)
+		if s.link != nil {
+			s.link.Close("ended")
+		}
+	}
+	a.open(s, o)
+	return ""
+}
+
+func (a *app) dial(s *session, password string) {
+	send := func() {
+		m := message{"type": "connect", "name": a.deviceName(), "mode": s.mode}
+		if password != "" {
+			m["password"] = password
+		}
+		if s.grant != "" {
+			m["token"] = s.grant
+			s.grant = ""
+		}
+		s.link.Send(m)
+	}
+	if s.link != nil && !s.link.isClosed() {
+		if s.link.isReady() {
+			send()
+		}
+		return
+	}
+	l := a.hub.Dial(s.peerID)
+	s.link = l
+	l.onReady = send
+	l.onMessage = func(m message) {
+		if m.str("type") == "status" && m.str("status") == "accepted" {
+			s.accepted = true
+			list := []recent{{s.peerID, clip(m.str("name"), 60)}}
+			for _, r := range a.set.Recents {
+				if r.ID != s.peerID && len(list) < 12 {
+					list = append(list, r)
+				}
+			}
+			a.set.Recents = list
+			a.set.save()
+			a.refresh()
+		}
+		s.push("signal", m)
+	}
+	l.onClose = func(reason string) {
+		s.accepted = false
+		a.cleanup(s)
+		if reason == "switch" && s.win != nil {
+			s.win.Close()
+			return
+		}
+		s.push("signal", message{"type": "closed", "reason": reason})
+	}
+}
+
+// ---------- calls from the pages ----------
+
+func (s *session) allowed(what func(perms) bool) bool {
+	return s.accepted && (s.kind == "view" || what(s.perms))
+}
+
+func canFiles(p perms) bool { return p.Files }
+func canClip(p perms) bool  { return p.Clipboard }
+
+type args []json.RawMessage
+
+func (x args) get(i int, v any) {
+	if i < len(x) {
+		json.Unmarshal(x[i], v)
+	}
+}
+func (x args) str(i int) (s string) { x.get(i, &s); return }
+
+type handler struct {
+	kinds string
+	fn    func(a *app, s *session, x args) (any, error)
+}
+
+var errNotAllowed = errors.New("not allowed")
+
+func (a *app) dispatch(s *session, raw string) {
+	var c struct {
+		ID   int    `json:"id"`
+		Name string `json:"name"`
+		Args args   `json:"args"`
+	}
+	if json.Unmarshal([]byte(raw), &c) != nil || s.win == nil {
+		return
+	}
+	h, ok := handlers[c.Name]
+	var v any
+	err := errNotAllowed
+	if ok && strings.Contains(h.kinds, s.kind) {
+		v, err = h.fn(a, s, c.Args)
+	}
+	if c.ID == 0 {
+		return
+	}
+	if err != nil {
+		s.win.Eval("window.__reply(" + jsValue(c.ID) + ",false," + jsValue(err.Error()) + ")")
+	} else {
+		s.win.Eval("window.__reply(" + jsValue(c.ID) + ",true," + jsValue(v) + ")")
+	}
+}
+
+var handlers map[string]handler
+
+func init() {
+	handlers = map[string]handler{
+		"main:state": {"main", func(a *app, s *session, x args) (any, error) { return a.state(), nil }},
+		"main:connect": {"main", func(a *app, s *session, x args) (any, error) {
+			mode := x.str(1)
+			if mode != "voice" && mode != "video" && mode != "files" {
+				mode = "control"
+			}
+			return a.connectTo(x.str(0), mode, ""), nil
+		}},
+		"main:logs": {"main", func(a *app, s *session, x args) (any, error) { return nil, openFolder(filepath.Dir(a.set.file)) }},
+		"main:copy": {"main", func(a *app, s *session, x args) (any, error) { return nil, clipboardWrite(x.str(0)) }},
+		"main:forget": {"main", func(a *app, s *session, x args) (any, error) {
+			list := []recent{}
+			for _, r := range a.set.Recents {
+				if r.ID != x.str(0) {
+					list = append(list, r)
+				}
+			}
+			a.set.Recents = list
+			a.set.save()
+			a.refresh()
+			return nil, nil
+		}},
+		"main:password": {"main", func(a *app, s *session, x args) (any, error) {
+			pw := x.str(0)
+			if pw != "" && utf8.RuneCountInString(pw) < 8 {
+				return "كلمة المرور يجب ألا تقل عن 8 أحرف", nil
+			}
+			a.set.PasswordHash = ""
+			if pw != "" {
+				a.set.PasswordHash = hashPassword(clip(pw, 200))
+			}
+			a.set.save()
+			a.refresh()
+			return "", nil
+		}},
+		"main:set": {"main", func(a *app, s *session, x args) (any, error) {
+			var p struct {
+				Name            *string
+				AskWithPassword *bool
+				Perms           *perms
+				Autostart       *bool
+			}
+			x.get(0, &p)
+			if p.Name != nil {
+				a.set.Name = clip(strings.TrimSpace(*p.Name), 60)
+			}
+			if p.AskWithPassword != nil {
+				a.set.AskWithPassword = *p.AskWithPassword
+			}
+			if p.Perms != nil {
+				a.set.Perms = *p.Perms
+			}
+			if p.Autostart != nil && setAutostart(*p.Autostart) == nil {
+				a.set.Autostart = *p.Autostart
+			}
+			a.set.save()
+			a.refresh()
+			return nil, nil
+		}},
+		"main:server": {"main", func(a *app, s *session, x args) (any, error) {
+			u, err := normalizeServer(x.str(0))
+			if err != nil {
+				return "عنوان الخادم غير صحيح", nil
+			}
+			a.set.Server = u
+			a.set.save()
+			a.connectServer()
+			return "", nil
+		}},
+
+		"ask:info": {"ask", func(a *app, s *session, x args) (any, error) {
+			return map[string]any{"peerId": s.peerID, "name": s.name, "mode": s.mode, "perms": s.perms, "seconds": int(askTimeout.Seconds())}, nil
+		}},
+		"ask:answer": {"ask", func(a *app, s *session, x args) (any, error) {
+			if a.incoming != s {
+				return nil, nil
+			}
+			var p *perms
+			x.get(0, &p)
+			if p == nil {
+				s.win.Close()
+				return nil, nil
+			}
+			if s.mode != "control" {
+				p.Control, p.Clipboard = false, false
+			}
+			s.perms, s.byPerson = *p, true
+			a.accept(s)
+			return nil, nil
+		}},
+
+		"session:info": {"host view", func(a *app, s *session, x args) (any, error) {
+			ice := append(append([]any{}, stunServers...), a.ice...)
+			return map[string]any{"peerId": s.peerID, "name": s.name, "perms": s.perms, "ice": ice, "mode": s.mode, "hasToken": s.grant != "", "byPerson": s.byPerson}, nil
+		}},
+		"session:signal": {"host view", func(a *app, s *session, x args) (any, error) {
+			var m message
+			x.get(0, &m)
+			if t := m.str("type"); (t == "sdp" || t == "ice") && s.link != nil {
+				s.link.Send(m)
+			}
+			return nil, nil
+		}},
+		"session:dial": {"view", func(a *app, s *session, x args) (any, error) { a.dial(s, x.str(0)); return nil, nil }},
+		"session:end":  {"host view", func(a *app, s *session, x args) (any, error) { s.win.Close(); return nil, nil }},
+		"session:hangup": {"view", func(a *app, s *session, x args) (any, error) {
+			if s.link != nil {
+				s.link.Close("ended")
+			}
+			return nil, nil
+		}},
+		"session:fullscreen": {"view", func(a *app, s *session, x args) (any, error) {
+			var on bool
+			x.get(0, &on)
+			s.win.SetFullscreen(on)
+			return nil, nil
+		}},
+		"session:clip-start": {"host view", func(a *app, s *session, x args) (any, error) {
+			// Only text copied after the session starts is shared
+			s.clip, _ = clipboardRead()
+			s.clipOn = s.accepted
+			return nil, nil
+		}},
+		"session:clip-set": {"host view", func(a *app, s *session, x args) (any, error) {
+			t := x.str(0)
+			if !s.allowed(canClip) || t == "" || len(t) > maxClip {
+				return nil, nil
+			}
+			s.clip = t
+			if err := clipboardWrite(t); err != nil {
+				return nil, err
+			}
+			if got, err := clipboardRead(); err == nil {
+				s.clip = got // the system may change line endings
+			}
+			return nil, nil
+		}},
+
+		"host:capture": {"host", func(a *app, s *session, x args) (any, error) {
+			if a.incoming != s || s.mode != "control" {
+				return nil, errNotAllowed
+			}
+			// Capturing needs a user gesture; access was already granted at this computer
+			s.win.EvalWithGesture("window.startCapture()")
+			return nil, nil
+		}},
+		"host:log": {"host", func(a *app, s *session, x args) (any, error) { log.Print(clip(x.str(0), 500)); return nil, nil }},
+		"host:perms": {"host", func(a *app, s *session, x args) (any, error) {
+			var p perms
+			x.get(0, &p)
+			if s.mode != "control" {
+				p.Control = false
+			}
+			s.perms = p
+			if !p.Control {
+				a.input.releaseAll()
+			}
+			return s.perms, nil
+		}},
+		"host:input": {"host", func(a *app, s *session, x args) (any, error) {
+			if a.incoming == s && s.accepted && s.perms.Control {
+				var e inputEvent
+				x.get(0, &e)
+				a.input.apply(e)
+			}
+			return nil, nil
+		}},
+
+		"file:begin": {"host view", func(a *app, s *session, x args) (any, error) {
+			if !s.allowed(canFiles) {
+				return nil, errNotAllowed
+			}
+			if s.files == nil {
+				s.files = &receiver{dir: a.filesDir(), open: map[string]*inFile{}}
+			}
+			size := int64(-1)
+			x.get(2, &size)
+			return s.files.begin(x.str(0), x.str(1), size)
+		}},
+		"file:end": {"host view", func(a *app, s *session, x args) (any, error) {
+			if s.files == nil {
+				return nil, errNotAllowed
+			}
+			return s.files.end(x.str(0))
+		}},
+		"file:abort": {"host view", func(a *app, s *session, x args) (any, error) {
+			if s.files != nil {
+				s.files.abort(x.str(0))
+			}
+			return nil, nil
+		}},
+		"file:folder": {"host view", func(a *app, s *session, x args) (any, error) { return nil, openFolder(a.filesDir()) }},
+
+		// Switching roles: the controlling side hands over a one-time token, the
+		// session ends, and the other side connects back with that token.
+		"switch:grant": {"view", func(a *app, s *session, x args) (any, error) {
+			if !s.accepted || s.mode != "control" {
+				return "", nil
+			}
+			now := time.Now()
+			for t, g := range a.grants {
+				if now.After(g.until) {
+					delete(a.grants, t)
+				}
+			}
+			t := randomHex(24)
+			a.grants[t] = grant{s.peerID, now.Add(45 * time.Second)}
+			return t, nil
+		}},
+		"switch:take": {"host", func(a *app, s *session, x args) (any, error) {
+			t := x.str(0)
+			if a.incoming != s || len(t) != 48 {
+				return nil, nil
+			}
+			s.link.Close("switch")
+			time.AfterFunc(600*time.Millisecond, func() { a.post(func() { a.connectTo(s.peerID, "control", t) }) })
+			return nil, nil
+		}},
+	}
+}
+
+func (a *app) filesDir() string { return filepath.Join(a.downloads, "BSM Desk") }
+
+func (a *app) watchClipboard() {
+	for range time.Tick(700 * time.Millisecond) {
+		done := make(chan struct{})
+		a.post(func() {
+			defer close(done)
+			var on []*session
+			if s := a.incoming; s != nil && s.clipOn && s.allowed(canClip) {
+				on = append(on, s)
+			}
+			for s := range a.views {
+				if s.clipOn && s.accepted {
+					on = append(on, s)
+				}
+			}
+			if len(on) == 0 {
+				return
+			}
+			t, err := clipboardRead()
+			if err != nil {
+				return
+			}
+			for _, s := range on {
+				if t != s.clip {
+					s.clip = t
+					if t != "" && len(t) <= maxClip {
+						s.push("clip", t)
+					}
+				}
+			}
+		})
+		<-done
+	}
+}

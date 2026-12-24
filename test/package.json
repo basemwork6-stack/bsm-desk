@@ -1,0 +1,1 @@
+{ "name": "bsmdesk-e2e", "private": true, "scripts": { "test": "node e2e.js" }, "dependencies": { "playwright-core": "^1.0.0" } }

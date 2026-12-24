@@ -1,0 +1,99 @@
+'use strict';
+let peer;
+let sender;
+let perms;
+let quality = 'balanced';
+let restarts = 0;
+let failed = '';
+let mode;
+const QUALITY = {
+  smooth: { hint: 'motion', rate: 2.5e6, scale: 1.5, fps: 30 },
+  balanced: { hint: 'motion', rate: 8e6, scale: 1, fps: 30 },
+  sharp: { hint: 'detail', rate: 16e6, scale: 1, fps: 30 },
+};
+
+async function tune() {
+  const q = QUALITY[quality];
+  if (sender.track) sender.track.contentHint = q.hint;
+  const p = sender.getParameters();
+  if (!p.encodings?.length) return;
+  Object.assign(p.encodings[0], { maxBitrate: q.rate, maxFramerate: q.fps, scaleResolutionDownBy: q.scale });
+  p.degradationPreference = quality === 'smooth' ? 'maintain-framerate' : 'maintain-resolution';
+  await sender.setParameters(p);
+}
+
+let captured;
+window.startCapture = async () => {
+  try {
+    const stream = await navigator.mediaDevices.getDisplayMedia({ video: { displaySurface: 'monitor', frameRate: { ideal: 30, max: 30 } }, audio: false });
+    const [track] = stream.getVideoTracks();
+    desk.call('host:log', `capture: ${track.label} ${JSON.stringify(track.getSettings())}`);
+    if ((track.getSettings().displaySurface || 'monitor') !== 'monitor') { track.stop(); throw new Error('not a screen'); }
+    sender.track?.stop();
+    await sender.replaceTrack(track);
+    await tune();
+    // Someone may stop the sharing from the system's own bar
+    track.onended = () => desk.call('session:end');
+    captured.resolve();
+  } catch (e) { captured.reject(e); }
+};
+
+async function offer(opts) {
+  await peer.pc.setLocalDescription(await peer.pc.createOffer(opts));
+  desk.call('session:signal', { type: 'sdp', d: peer.pc.localDescription.toJSON() });
+}
+
+const sendInfo = () => peer.send({ k: 'info', perms });
+
+async function capture() {
+  try {
+    await new Promise((resolve, reject) => {
+      captured = { resolve, reject };
+      setTimeout(() => reject(new Error('timeout')), 60000);
+      desk.call('host:capture').catch(reject);
+    });
+  } catch (e) { desk.call('host:log', `capture failed: ${e}`); failed = String(e); peer.say(`تعذّر التقاط الشاشة (${e.name || e})`, 'sys'); }
+}
+
+function showPerms() {
+  $('control').checked = perms.control;
+  $('what').textContent = mode !== 'control' ? 'لا يرى شاشتك ولا يتحكم بها' : perms.control ? 'يرى شاشتك ويتحكم بها' : 'يرى شاشتك فقط';
+}
+
+(async () => {
+  const info = await desk.call('session:info');
+  ({ perms, mode } = info);
+  $('ctlrow').hidden = mode !== 'control';
+  $('who').textContent = info.name || `الجهاز ${info.peerId}`;
+  $('who').title = info.peerId;
+  showPerms();
+  peer = new Peer(info);
+  sender = peer.pc.addTransceiver('video', { direction: 'sendonly' }).sender;
+  peer.pc.addTransceiver('audio', { direction: 'sendrecv' });
+  peer.pc.addTransceiver('video', { direction: 'sendrecv' });
+  setupCall(peer);
+  if (info.byPerson && (mode === 'voice' || mode === 'video')) peer.expectCall();
+  desk.on('signal', (m) => peer.signal(m).catch(console.error));
+  peer.addEventListener('open', () => { sendInfo(); if (failed) peer.send({ k: 'nocapture' }); });
+  peer.addEventListener('ctl', async ({ detail: m }) => {
+    if ('mbwk'.includes(m.k) || m.k === 'up') desk.input(m);
+    else if (m.k === 'quality' && Object.hasOwn(QUALITY, m.q)) { quality = m.q; tune(); }
+    else if (m.k === 'switch-token') desk.call('switch:take', m.token);
+    else if (m.k === 'switch-no') { $('swap').disabled = false; peer.say('لم يوافق الجهاز الآخر على تبديل الأدوار', 'sys'); }
+  });
+  peer.pc.onconnectionstatechange = async () => {
+    const s = peer.pc.connectionState;
+    if (s === 'connected') { restarts = 0; tune(); }
+    if (s === 'failed') { if (restarts++ < 2) await offer({ iceRestart: true }); else desk.call('session:end'); }
+  };
+  if (mode === 'control') await capture();
+  await offer();
+
+  $('end').addEventListener('click', () => desk.call('session:end'));
+  $('control').addEventListener('change', async () => {
+    perms = await desk.call('host:perms', { ...perms, control: $('control').checked });
+    showPerms();
+    sendInfo();
+  });
+  $('swap').addEventListener('click', () => { if (peer.send({ k: 'switch-ask' })) { $('swap').disabled = true; peer.say('أُرسل طلب التبديل، بانتظار الموافقة', 'sys'); } });
+})();
