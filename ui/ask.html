@@ -1,4 +1,4 @@
-<!doctype html><html lang="ar" dir="rtl" translate="no"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src blob: mediastream:; connect-src 'self'"><title>طلب اتصال</title><link rel="stylesheet" href="style.css"></head>
+<!doctype html><html lang="ar" dir="rtl" translate="no"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src blob: mediastream:; connect-src 'self'"><title>طلب اتصال</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="phone.css"></head>
 <body><div class="pad"><h2 id="title"></h2><div><div class="bigid num" id="id"></div><p id="name"></p></div>
 <p class="mute">وافق فقط إذا كنت تعرف صاحب هذا الرقم وتتوقع اتصاله.</p>
 <p class="notice" id="cmdnote" hidden>الأوامر تعمل <span id="rights">بصلاحيات حسابك</span> على هذا الجهاز، ويمكنها تعديل ملفاتك أو حذفها. ستظهر لك كل الأوامر التي تُنفّذ.</p>
@@ -12,4 +12,4 @@
 <label class="check only-control"><input type="checkbox" data-perm="tunnel"><span>فتح نفق (TCP) إلى شبكتك</span></label>
 <label class="check"><input type="checkbox" data-perm="camera"><span>فتح كاميرتك في المكالمات</span></label></div>
 <div class="actions"><button id="no">رفض <span class="num" id="left"></span></button><button class="primary" id="yes" disabled>موافقة</button></div></div>
-<script src="bridge.js"></script><script src="ask.js"></script></body></html>
+<script src="bridge.js"></script><script src="ask.js"></script><script src="phone.js"></script></body></html>

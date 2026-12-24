@@ -51,3 +51,9 @@ Go is the only requirement: `./build.sh` writes `dist/BSM-Desk.exe`. Set `SERVER
 A folder named `BSM-Desk-data` beside the exe keeps that copy's settings and number separate.
 Numbers server: `cd worker && npx wrangler deploy`.
 Tests: `go test .`, and `test/e2e.js` runs copies on virtual Linux screens (PART=1 to 6; part 3 needs a build with a test key: `-ldflags "-X main.licensePub=..."` and OWNER_KEY).
+
+## نسخة أندرويد
+- التطبيق يتحكم بأجهزة ويندوز من الجوال، ويرسل الملفات ويستقبلها ويتصل بالصوت والفيديو. لا يمكن رؤية شاشة الجوال أو التحكم به.
+- الكود نفسه (Go والصفحات) داخل تطبيق صغير في مجلد `android`. ما يخص الجوال: `phone.go` و`shell_android.go` و`ui/phone.js` و`ui/phone.css`.
+- البناء: `KEY=BSM-Desk-android.p12 android/build.sh`. ملف المفتاح سري ولا يوضع في المستودع، ومن دونه لا يمكن تحديث التطبيق المثبت.
+- الاختبار: `PART=7 node test/e2e.js`.

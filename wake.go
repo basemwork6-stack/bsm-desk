@@ -67,5 +67,12 @@ func (a *app) macsOf(peerID string) []string {
 // reachable, and its screen on while someone is looking at it.
 func (a *app) updateAwake() {
 	watched := a.incoming != nil && a.incoming.accepted
+	if phone { // here it is the screen of the one who looks that must stay on
+		for s := range a.views {
+			watched = watched || s.visit != nil
+		}
+		stayAwake(watched, watched)
+		return
+	}
 	stayAwake(a.set.KeepAwake || watched, watched && a.incoming.mode == "control")
 }

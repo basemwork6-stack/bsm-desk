@@ -108,7 +108,7 @@ function start() {
   };
   peer.addEventListener('open', () => { $('bar').hidden = false;
     $('over').hidden = true;
-    if (older) {
+    if (older && !desk.phone) {
       togglePanel(true);
       peer.say(`الجهاز الآخر يعمل بنسخة مختلفة (${older})، وهذا الجهاز بالنسخة ${info.version}. شغّل النسخة نفسها على الجهازين.`, 'sys');
     }
@@ -157,6 +157,7 @@ function start() {
     else if (m.k === 'restart-no') { togglePanel(true); peer.say('تعذّرت إعادة تشغيل الجهاز الآخر', 'sys'); }
     else if (m.k === 'nocapture') { togglePanel(true); peer.say('تعذّر على الجهاز الآخر التقاط شاشته', 'sys'); }
   });
+  window.dispatchEvent(new Event('peer'));
 }
 
 desk.on('signal', (m) => {

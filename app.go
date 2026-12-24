@@ -370,6 +370,10 @@ func (a *app) onConnect(l *link, m message, checking *bool) {
 	if !modes[s.mode] {
 		s.mode = "control"
 	}
+	if phone && (s.mode == "control" || s.mode == "commands") {
+		l.Send(message{"type": "status", "status": "denied", "why": "phone"})
+		return
+	}
 	s.perms = s.perms.within(s.mode)
 	if s.mode == "commands" && !s.perms.Commands && m.str("password") != "" {
 		delete(m, "password") // the password alone doesn't open commands, so the owner is asked

@@ -25,6 +25,7 @@
   // The program compares this with the screen's scale and corrects the zoom
   window.__ratio = () => window.parent === window && window.chrome?.webview?.postMessage(`ratio ${window.devicePixelRatio}`);
   window.desk = {
+    phone: /BSMDeskPhone/.test(navigator.userAgent),
     call: (name, ...args) => new Promise((resolve, reject) => {
       const id = ++last;
       waiting.set(id, { resolve, reject });

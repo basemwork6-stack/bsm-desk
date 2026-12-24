@@ -22,7 +22,7 @@ func printJob(dir string) string { return filepath.Join(dir, "print", "job.pdf")
 // openPrint shows a received file in its own window with the print dialog. The
 // paper comes out only after someone presses print there.
 func (a *app) openPrint(path string) error {
-	if printTypes[strings.ToLower(filepath.Ext(path))] == "" {
+	if phone || printTypes[strings.ToLower(filepath.Ext(path))] == "" {
 		return errors.New("type")
 	}
 	if a.printing >= 3 {

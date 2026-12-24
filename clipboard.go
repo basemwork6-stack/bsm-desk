@@ -9,7 +9,7 @@ import (
 	"github.com/atotto/clipboard"
 )
 
-func clipboardWrite(s string) error { return clipboard.WriteAll(s) }
+var clipboardWrite = clipboard.WriteAll
 
 // clipKeeper is the only place that touches the clipboard. Another program can
 // make a clipboard call wait for as long as it likes, so nothing else in this

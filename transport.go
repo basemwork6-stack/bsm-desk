@@ -238,8 +238,12 @@ func (t *lanTransport) collect(p lanPacket, addr *net.UDPAddr) []byte {
 	return all
 }
 
+// moreBroadcast adds this network's broadcast address where a program may not
+// list the network cards itself, as on Android.
+var moreBroadcast = func() []net.IP { return nil }
+
 func broadcastAddrs() []*net.UDPAddr {
-	ips := []net.IP{net.IPv4bcast, net.IPv4(127, 0, 0, 1)}
+	ips := append([]net.IP{net.IPv4bcast, net.IPv4(127, 0, 0, 1)}, moreBroadcast()...)
 	ifs, _ := net.Interfaces()
 	for _, i := range ifs {
 		if i.Flags&(net.FlagUp|net.FlagBroadcast) != net.FlagUp|net.FlagBroadcast {

@@ -1,4 +1,4 @@
-//go:build !windows
+//go:build !windows && !android
 
 package main
 
@@ -65,6 +65,7 @@ func (w *testWindow) SetFullscreen(bool) {}
 func shellTooltip(string) {}
 
 func runShell(dir string, hidden, replace bool, resume string) {
+	phone = os.Getenv("BSM_PHONE") != ""
 	var err error
 	if theApp, err = newApp(dir, os.Getenv("BSM_DOWNLOADS")); err != nil {
 		fatal(err)
@@ -105,7 +106,7 @@ func printerSetup(string)             {}
 func uninstall(string)                {}
 func trayTitle(string) string         { return "" }
 func askPrinter(string) error         { return nil }
-func systemState() map[string]any     { return map[string]any{} }
+func systemState() map[string]any     { return map[string]any{"phone": phone} }
 func setAutostart(bool) error         { return nil }
 func lockInput(func()) bool {
 	return os.WriteFile(os.Getenv("BSM_CURSOR")+".lock", nil, 0o600) == nil

@@ -1,0 +1,87 @@
+/* The Android app; phone.js puts "phone" on the page there. */
+.phone { -webkit-text-size-adjust:none; -webkit-tap-highlight-color:transparent; overscroll-behavior:none; }
+.phone body { overscroll-behavior:none; -webkit-user-select:none; user-select:none; }
+.phone input,.phone .msg,.phone #output,.phone .once strong { -webkit-user-select:text; user-select:text; }
+.phone input:not([type=checkbox]) { font-size:16px; }
+.phone button { min-height:42px; touch-action:manipulation; }
+.phone button.ico { min-width:42px; min-height:42px; display:inline-grid; place-items:center; }
+.phone button:hover:not(:disabled):not(.primary) { border-color:var(--line); }
+.phone button.ico:hover:not(:disabled),.phone .tabs button:hover:not(:disabled),.phone .pop button:hover:not(:disabled) { border-color:transparent; background:none; }
+.phone .tabs [aria-checked=true]:hover,.phone .tabs [aria-selected=true]:hover { border-color:var(--brand) !important; }
+
+/* main page */
+.phone .main header { padding:5px 10px; gap:2px; }
+.phone .main header > strong { display:none; }
+.phone .main header > img { width:30px; height:30px; }
+.phone .main main { padding:14px 12px 20px; }
+.phone .wins { margin-block:-5px; padding:5px 6px 0; }
+.phone .win { min-width:84px; flex-shrink:0; max-width:170px; }
+.phone #frames,.phone .main:not(.session) #frames { inset-block-start:0; }
+.phone .two { grid-template-columns:minmax(0,1fr); gap:12px; }
+.phone .two #dial { order:-1; }
+.phone .panel { padding:14px; }
+.phone .numbox .bigid { font-size:24px; }
+.phone .numbox input.bigid { font-size:21px; letter-spacing:0; }
+.phone #go { padding:8px 16px; }
+.phone .tabs button { padding:7px 4px; flex-wrap:wrap; }
+.phone .grid #recents { grid-template-columns:minmax(0,1fr); }
+.phone #styles,.phone #prev,.phone #next,.phone [data-low=guests],.phone #menuguests,.phone #guests { display:none; }
+.phone .switch:has([data-perm=tunnel]),.phone label:has(#keepawake),.phone label:has(#autostart),.phone .pwline:has(#gopw),.phone #pwform { display:none; }
+.phone #bookform { grid-template-columns:minmax(0,1fr); }
+.phone .records li { padding:8px 10px; gap:8px; }
+.phone .records .what .mute { white-space:normal; }
+.phone .card { padding:16px 14px; }
+.phone .main footer { padding:4px 12px; }
+.phone .main footer #version { left:12px; }
+.phone .main footer #credit { display:none; }
+.phone .form .row { flex-wrap:wrap; }
+
+/* session */
+.phone .bar { padding:4px 6px; gap:2px; overflow-x:auto; scrollbar-width:none; }
+.phone .bar .grow,.phone .safe,.phone .address,.phone #swap,.phone #tunnel,.phone #actual { display:none; }
+.phone .bar #end { order:9; position:sticky; inset-inline-end:0; margin-inline-start:auto; background:var(--card); }
+.phone .bar .menu { position:static; }
+.phone .bar .screens button { width:42px; }
+.phone .view .pop { position:fixed; inset:auto 8px 8px; z-index:20; max-height:70vh; overflow:auto; box-shadow:0 0 0 100vmax #0006,0 8px 24px #160d2833; }
+.phone .view .pop button { padding:11px 14px; }
+.phone .stage { min-height:0; }
+.phone .screen { overflow:hidden; touch-action:none; }
+.phone .screen video { transform-origin:0 0; }
+.phone .view .side { position:absolute; inset:auto 0 0; width:auto; height:min(100%,max(62%,250px)); z-index:2; border:0; border-top:1px solid var(--line); border-radius:14px 14px 0 0; padding:10px 12px; }
+.phone .view.talk .side { height:100%; border-radius:0; }
+.phone .side > p.mute { display:none; }
+.phone .compose { flex-wrap:wrap; }
+.phone .compose input { flex:1 1 100%; }
+.phone .compose button { flex:1; }
+.phone .palette { max-width:calc(100% - 16px); overflow-x:auto; }
+.phone .palette .ink { min-height:0; width:34px; height:34px; flex:none; }
+.phone .term form { flex-wrap:wrap; }
+.phone .term { font-size:13px; }
+.phone .term input { flex:1 1 70%; }
+.phone.full .bar { display:none; }
+
+.dock,.keys,.tips { display:none; }
+.phone .dock,.phone .keys,.phone .tips { background:var(--card); border-top:1px solid var(--line); flex:none; }
+.phone .dock { display:flex; gap:4px; padding:4px 6px; overflow-x:auto; scrollbar-width:none; }
+.phone .dock button { flex:1 0 auto; padding:4px 11px; font-size:14px; }
+.phone .dock [aria-pressed=true],.phone .keyrow [aria-pressed=true] { background:var(--brand); border-color:var(--brand); color:var(--brand-ink); }
+.phone .keys { display:block; }
+.phone .tips { display:block; padding:10px 14px; font-size:14px; }
+.phone .tips p + p { margin-top:5px; }
+.phone .typeline { display:flex; gap:6px; padding:6px 6px 0; }
+.phone .typeline input { flex:1; min-width:0; }
+.phone .keyrow { display:flex; gap:5px; padding:6px; overflow-x:auto; scrollbar-width:none; }
+.phone .keyrow button { flex:none; min-width:44px; padding:4px 10px; font-size:14px; }
+@media (orientation:landscape) and (max-height:500px) {
+  .phone button,.phone button.ico { min-height:36px; }
+  .phone .dock button,.phone .keyrow button { padding-block:2px; }
+  .phone .main.session header { display:none; } /* the back button leads home */
+  .phone .view .side { inset:0 auto 0 0; width:340px; height:auto; border-radius:0; }
+}
+
+.phone dialog { max-width:min(400px,calc(100vw - 24px)); }
+
+/* a request, or a visitor */
+.phone .pad { padding:18px 14px; }
+.phone .askperms { grid-template-columns:minmax(0,1fr); }
+.phone .actions button { min-height:50px; }

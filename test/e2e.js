@@ -25,7 +25,7 @@ const until = async (what, fn, ms = 15000) => {
 };
 const step = (t) => console.log(`ok  ${t}`);
 
-async function machine(name, display, owner) {
+async function machine(name, display, owner, phone) {
   procs.push(spawn('Xvfb', [display, '-screen', '0', '1280x800x24'], { stdio: 'ignore' }));
   await sleep(600);
   const shape = path.join(root, `${name}-cursor`);
@@ -35,7 +35,7 @@ async function machine(name, display, owner) {
   const stuck = path.join(root, `${name}-stuck`);
   fs.mkdirSync(bin);
   fs.writeFileSync(path.join(bin, 'xclip'), `#!/bin/sh\n[ -e ${stuck} ] && exec sleep 100\nexec /usr/bin/xclip "$@"\n`, { mode: 0o755 });
-  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, BSM_CURSOR: shape, DISPLAY: display, LC_ALL: 'C.UTF-8', BSM_DOWNLOADS: path.join(root, name) };
+  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, BSM_CURSOR: shape, DISPLAY: display, LC_ALL: 'C.UTF-8', BSM_DOWNLOADS: path.join(root, name), BSM_PHONE: phone ? '1' : '' };
   procs.push(spawn('openbox', [], { env, stdio: 'ignore' }));
   const dir = path.join(root, `${name}-data`);
   fs.mkdirSync(dir);
@@ -46,7 +46,7 @@ async function machine(name, display, owner) {
     args: ['--no-sandbox', '--auto-select-desktop-capture-source=creen', '--lang=en-US', ...(process.env.REAL_SCREEN ? [] : ['--use-fake-device-for-media-stream']), '--autoplay-policy=no-user-gesture-required',
       '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--disable-features=WebRtcHideLocalIpsWithMdns,CalculateNativeWinOcclusion'],
   });
-  const ctx = await browser.newContext({ viewport: null, permissions: ['microphone', 'camera'] });
+  const ctx = await browser.newContext({ ...(phone ? { viewport: { width: 360, height: 720 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, userAgent: 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/143.0.0.0 Mobile Safari/537.36 BSMDeskPhone' } : { viewport: null }), permissions: ['microphone', 'camera'] });
   let child;
   const pages = new Map();
   const tell = (m) => child.stdin.write(`${JSON.stringify(m)}\n`);
@@ -70,7 +70,7 @@ async function machine(name, display, owner) {
       pages.set(m.id, (async () => {
         const p = await ctx.newPage();
         p.file = m.file;
-        if (!process.env.REAL_SCREEN) await p.setViewportSize({ width: m.w, height: m.h });
+        if (!process.env.REAL_SCREEN && !phone) await p.setViewportSize({ width: m.w, height: m.h });
         p.on('close', () => { pages.delete(m.id); tell({ op: 'closed', id: m.id }); });
         p.on('pageerror', (e) => console.log(`[${name} ${m.file}]`, e.message));
         if (process.env.DEBUG) p.on('console', (c) => console.log(`[${name} ${m.file}]`, c.text()));
@@ -83,7 +83,7 @@ async function machine(name, display, owner) {
       pages.get(m.id)?.then(async (p) => {
         if (m.op === 'eval') await p.cdp.send('Runtime.evaluate', { expression: m.js, userGesture: !!m.gesture });
         if (m.op === 'close') await p.close();
-        if (m.op === 'size' && !process.env.REAL_SCREEN) await p.setViewportSize({ width: m.w, height: m.h });
+        if (m.op === 'size' && !process.env.REAL_SCREEN && !phone) await p.setViewportSize({ width: m.w, height: m.h });
       }).catch(() => {});
     }
   };
@@ -553,8 +553,217 @@ async function licences() {
   console.log('ALL PASSED');
 }
 
+// The Android app's pages: a phone (A) controls a computer (B) with fingers
+async function phone() {
+  const [A, B] = await Promise.all([machine('A', `:${D}`, false, true), machine('B', `:${D + 1}`)]);
+  await A.main.screenshot({ path: `${shots}/p-main.png` });
+  for (const x of ['#installbox', '#keepawake', '#gopw', '[data-low=guests]', '#pwform']) assert.equal(await A.main.isVisible(x), false, x);
+  const fits = async (w, what) => assert.ok(await w.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${what} is wider than the phone`);
+  await fits(A.main, 'home');
+  await prefs(A);
+  await A.main.screenshot({ path: `${shots}/p-prefs.png` });
+  await fits(A.main, 'settings');
+  assert.equal(await A.main.evaluate(() => phoneBack()), true);
+  assert.equal(await A.main.evaluate(() => phoneBack()), false);
+  step('pages fit a phone, back works');
+
+  const join = async (mode) => {
+    await A.main.click('#hometab');
+    await A.main.fill('#peer', B.id);
+    await A.main.click(`[data-mode=${mode}]`);
+    await A.main.click('#go');
+    const w = await A.page('view.html');
+    await w.waitForSelector('#go:visible');
+    await w.click('#go');
+    const q = await B.page('ask.html');
+    await q.waitForSelector('#yes:enabled');
+    await q.click('#yes');
+    return [w, await B.page('host.html')];
+  };
+  let [v, h] = await join('control');
+  await v.waitForFunction(() => document.getElementById('over').hidden && document.getElementById('video').videoWidth > 0);
+  await sleep(500);
+  await A.main.screenshot({ path: `${shots}/p-tips.png` });
+  assert.equal(await v.isVisible('.tips'), true);
+  await v.click('.tips');
+  await sleep(300);
+  await A.main.screenshot({ path: `${shots}/p-control.png` });
+
+  const log = path.join(root, 'p-xev.log');
+  procs.push(spawn('sh', ['-c', `exec xev -geometry 700x600+100+100 > ${log}`], { env: B.env }));
+  await sleep(1200);
+  const events = () => fs.readFileSync(log, 'utf8');
+  const count = (re) => (events().match(re) || []).length;
+  const presses = (b) => count(new RegExp(`ButtonPress event[^]*?button ${b},`, 'g'));
+  const mouse = () => { const m = sh(B, 'xdotool', 'getmouselocation').match(/x:(\d+) y:(\d+)/); return [+m[1], +m[2]]; };
+  const near = (x, y, d = 8) => until(`pointer near ${x},${y}`, () => { const m = mouse(); return Math.abs(m[0] - x) <= d && Math.abs(m[1] - y) <= d; }, 5000).catch((e) => { throw new Error(`${e.message}, it is at ${mouse()}`); });
+  // Where a place of B's screen is on the phone now
+  const where = async (fx, fy) => {
+    const f = await A.main.locator('iframe.on').boundingBox();
+    const [x, y] = await v.evaluate(([px, py]) => { const r = video.getBoundingClientRect(); const k = Math.min(r.width / video.videoWidth, r.height / video.videoHeight); const [w, hh] = [video.videoWidth * k, video.videoHeight * k]; return [r.x + (r.width - w) / 2 + w * px, r.y + (r.height - hh) / 2 + hh * py]; }, [fx, fy]);
+    return [f.x + x, f.y + y];
+  };
+  const touch = (type, ...pts) => A.main.cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y], id) => ({ x, y, id })) });
+  const tap = async (p, hold = 40) => { await touch('touchStart', p); await sleep(hold); await touch('touchEnd'); };
+  const drag = async (a, b, hold = 0) => { await touch('touchStart', a); await sleep(hold || 30); for (let i = 1; i <= 8; i++) { await touch('touchMove', [a[0] + ((b[0] - a[0]) * i) / 8, a[1] + ((b[1] - a[1]) * i) / 8]); await sleep(25); } await touch('touchEnd'); };
+  const pinch = async (c, from, to) => { await touch('touchStart', [c[0] - from, c[1]]); await touch('touchStart', [c[0] - from, c[1]], [c[0] + from, c[1]]); for (let i = 1; i <= 8; i++) { const d = from + ((to - from) * i) / 8; await touch('touchMove', [c[0] - d, c[1]], [c[0] + d, c[1]]); await sleep(20); } await touch('touchEnd'); };
+
+  await tap(await where(0.3, 0.4));
+  await near(384, 320);
+  await until('left click', () => presses(1) === 1, 4000);
+  await sleep(600);
+  const spot2 = await where(0.35, 0.45);
+  await tap(spot2); await sleep(90); await tap([spot2[0] + 6, spot2[1] + 4]);
+  await until('double click', () => presses(1) === 3, 4000);
+  const places = [...events().matchAll(/ButtonPress event[^]*?\((\d+),(\d+)\), root/g)].slice(-2).map((m) => `${m[1]},${m[2]}`);
+  assert.equal(places[0], places[1], 'both clicks at the same place');
+  await sleep(500);
+  await tap(await where(0.4, 0.5), 650);
+  await until('right click by holding', () => presses(3) === 1, 4000);
+  await v.click('.dock button:nth-child(3)');
+  await tap(await where(0.3, 0.5));
+  await until('right click by button', () => presses(3) === 2, 4000);
+  assert.equal(presses(1), 3);
+  step('tap, double tap, long press, right button');
+
+  const a = await where(0.3, 0.5);
+  await drag(a, [a[0], a[1] - 90]);
+  await until('scrolled down', () => presses(5) >= 1, 4000);
+  assert.equal(presses(1), 3, 'scrolling must not click');
+  const releases = count(/ButtonRelease event/g);
+  await drag(await where(0.2, 0.3), await where(0.5, 0.6), 600);
+  await until('dragged', () => presses(1) === 4 && count(/ButtonRelease event/g) > releases, 4000);
+  await near(640, 480);
+  step('scroll and drag');
+
+  await pinch(await where(0.5, 0.5), 40, 120);
+  const scale = await v.evaluate(() => video.getBoundingClientRect().width / document.getElementById('screen').clientWidth);
+  assert.ok(scale > 2, `zoomed ${scale}`);
+  await A.main.screenshot({ path: `${shots}/p-zoom.png` });
+  const c = await where(0.5, 0.5);
+  await tap(c);
+  await near(640, 400, 6);
+  await drag(c, [c[0] + 60, c[1]]);
+  assert.ok((await where(0.5, 0.5))[0] > c[0] + 30, 'the picture follows the finger');
+  await v.click('.dock button:nth-child(4)');
+  assert.equal(await v.evaluate(() => video.style.transform), '');
+  step('zoom, pan, click while zoomed');
+
+  await v.click('.dock button:nth-child(2)');
+  const from = mouse();
+  const mid = await where(0.5, 0.5);
+  await drag(mid, [mid[0] - 50, mid[1] + 20]);
+  await until('pointer pushed', () => mouse()[0] < from[0] - 60 && mouse()[1] > from[1] + 15, 4000);
+  const there = mouse();
+  const lefts = presses(1);
+  await sleep(500);
+  await tap(await where(0.1, 0.1));
+  await until('click where the pointer is', () => presses(1) === lefts + 1, 4000);
+  assert.ok(Math.abs(mouse()[0] - there[0]) < 4);
+  const rights = presses(3);
+  await touch('touchStart', mid); await touch('touchStart', mid, [mid[0] + 50, mid[1]]); await sleep(60); await touch('touchEnd');
+  await until('two fingers', () => presses(3) === rights + 1, 4000);
+  await v.click('.dock button:nth-child(2)');
+  step('touchpad way');
+
+  await tap(await where(0.3, 0.4));
+  await v.click('.dock button:nth-child(1)');
+  await sleep(300);
+  await A.main.screenshot({ path: `${shots}/p-keys.png` });
+  await fits(v, 'session');
+  // This computer takes typed text; then as with an older one, by way of its clipboard
+  await v.type('.typeline input', 'xyz');
+  await until('letters', () => /keysym 0x78, x\)[^]*keysym 0x79, y\)[^]*keysym 0x7a, z\)/.test(events()), 4000);
+  await v.click('.keyrow button:text-is("⌫")');
+  await until('Backspace', () => events().includes(', BackSpace)'), 4000);
+  const info = (text) => v.evaluate((on) => { document.querySelector('.typeline').reset(); peer.dispatchEvent(new CustomEvent('ctl', { detail: { k: 'info', perms, sound: false, text: on } })); }, text);
+  await v.click('.typeline button');
+  await info(false);
+  await v.fill('.typeline input', 'مرحبا hello');
+  await v.click('.typeline button');
+  await until('text on the clipboard there', () => { try { return sh(B, 'xclip', '-o', '-selection', 'clipboard', '-t', 'UTF8_STRING') === 'مرحبا hello'; } catch { return false; } }, 5000);
+  await until('Ctrl+V', () => /Control_L[^]*keysym 0x76, v/.test(events()), 5000);
+  assert.equal(await v.inputValue('.typeline input'), '');
+  await v.click('.keyrow button:text-is("Tab")');
+  await until('Tab', () => events().includes(', Tab)'), 4000);
+  await v.click('.keyrow button:text-is("Ctrl")');
+  await v.type('.typeline input', 'a');
+  await until('Ctrl+A', () => /state 0x4, keycode \d+ \(keysym 0x61, a\)/.test(events()), 4000);
+  assert.equal(await v.inputValue('.typeline input'), '');
+  assert.equal(await v.evaluate(() => document.activeElement.tagName), 'INPUT', 'keys keep the keyboard open');
+  // As with a computer that takes text directly
+  const said = await v.evaluate(async () => {
+    const all = [];
+    const real = peer.send;
+    peer.send = (m) => { all.push(m.k === 't' ? m.t : m.k === 'k' && m.d ? m.c : ''); return true; };
+    peer.dispatchEvent(new CustomEvent('ctl', { detail: { k: 'info', perms, text: true } }));
+    const i = document.querySelector('.typeline input');
+    for (const t of ['س', 'سل', 'سلا', 'سلام', 'سلم']) { i.value = t; i.dispatchEvent(new Event('input')); }
+    document.querySelector('.typeline').requestSubmit();
+    peer.send = real;
+    return all.filter(Boolean);
+  });
+  assert.deepEqual(said, ['س', 'ل', 'ا', 'م', 'Backspace', 'Backspace', 'م', 'Enter']);
+  step('typing Arabic, keys, Ctrl and a letter');
+
+  await A.main.evaluate(() => phoneBack());
+  assert.equal(await v.isVisible('.keys'), false);
+  await v.click('#more');
+  await A.main.screenshot({ path: `${shots}/p-menu.png` });
+  assert.equal(await v.isVisible('#swap'), false);
+  await A.main.evaluate(() => phoneBack());
+  assert.equal(await v.isVisible('#more-menu'), false);
+  await v.click('#panel');
+  await sleep(200);
+  await A.main.screenshot({ path: `${shots}/p-chat.png` });
+  await A.main.evaluate(() => phoneBack());
+  await A.main.setViewportSize({ width: 720, height: 360 });
+  await sleep(300);
+  await A.main.screenshot({ path: `${shots}/p-wide.png` });
+  await tap(await where(0.7, 0.7));
+  await near(896, 560);
+  await A.main.setViewportSize({ width: 360, height: 720 });
+  step('menus, chat, turned sideways');
+
+  const doc = path.join(root, 'صورة.bin');
+  fs.writeFileSync(doc, crypto.randomBytes(3e6));
+  await v.setInputFiles('#files', doc);
+  await until('file at B', () => fs.existsSync(path.join(B.inbox, 'صورة.bin')) && fs.readFileSync(path.join(B.inbox, 'صورة.bin')).equals(fs.readFileSync(doc)));
+  await h.setInputFiles('#files', doc);
+  await until('file at the phone', () => fs.existsSync(path.join(A.inbox, 'صورة.bin')) && fs.readFileSync(path.join(A.inbox, 'صورة.bin')).equals(fs.readFileSync(doc)));
+  step('files both ways');
+  await v.click('#end');
+  await until('both free', async () => await A.count() === 1 && await B.count() === 1);
+
+  await B.main.fill('#peer', A.id);
+  await B.main.click('#go');
+  let w = await B.page('view.html');
+  await w.click('#go');
+  await w.waitForFunction(() => document.getElementById('title').textContent.includes('رُفض'));
+  await w.click('#cancel');
+  await until('closed', async () => await B.count() === 1);
+  await B.main.fill('#peer', A.id);
+  await B.main.click('[data-mode=files]');
+  await B.main.click('#go');
+  w = await B.page('view.html');
+  await w.click('#go');
+  const q = await A.page('ask.html');
+  await q.waitForSelector('#yes:enabled');
+  await q.screenshot({ path: `${shots}/p-ask.png` });
+  await q.click('#yes');
+  const g = await A.page('host.html');
+  await w.waitForFunction(() => peer?.file.readyState === 'open');
+  await sleep(400);
+  await g.screenshot({ path: `${shots}/p-host.png` });
+  await w.setInputFiles('#files', doc);
+  await until('second file at the phone', () => fs.readdirSync(A.inbox).filter((x) => !x.endsWith('.part')).length === 2);
+  step('a computer can send files to the phone, but not control it');
+  console.log('ALL PASSED');
+}
+
 (async () => {
   if (PART === '6') { await actions(); return; }
+  if (PART === '7') { await phone(); return; }
   if (PART === '5') { await toolbar(); return; }
   if (PART === '4') { await visitors(); return; }
   if (PART === '3') { await licences(); return; }
