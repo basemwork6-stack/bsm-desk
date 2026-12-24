@@ -74,6 +74,7 @@ function showPerms() {
   setupCall(peer);
   if (info.byPerson && (mode === 'voice' || mode === 'video')) peer.expectCall();
   desk.on('signal', (m) => peer.signal(m).catch(console.error));
+  desk.on('blocked', () => peer.send({ k: 'blocked' }));
   peer.addEventListener('open', () => { sendInfo(); if (failed) peer.send({ k: 'nocapture' }); });
   peer.addEventListener('ctl', async ({ detail: m }) => {
     if ('mbwk'.includes(m.k) || m.k === 'up') desk.input(m);

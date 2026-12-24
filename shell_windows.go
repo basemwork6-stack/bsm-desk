@@ -315,6 +315,16 @@ func (w *nativeWindow) onRatio(ratio float64) {
 	}
 }
 
+var browserArgs = []string{
+	// Shares the whole screen after this program's own approval step, without the
+	// browser asking again. It matches "Entire screen" and "Screen 1", hence the
+	// language. If nothing matches, the browser shows its own chooser.
+	"--auto-select-desktop-capture-source=creen", "--lang=en-US",
+	"--autoplay-policy=no-user-gesture-required",
+	"--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows",
+	"--disable-features=WebRtcHideLocalIpsWithMdns,CalculateNativeWinOcclusion,Translate,msSmartScreenProtection",
+}
+
 func openWindow(o windowOptions) window {
 	w := &nativeWindow{opts: o}
 	go w.run()
@@ -367,15 +377,7 @@ func (w *nativeWindow) run() {
 	w.web = c
 	c.DataPath = webData
 	c.SetErrorCallback(func(err error) { log.Print("webview: ", err) })
-	c.AdditionalBrowserArgs = []string{
-		// Shares the whole screen after this program's own approval step, without the
-		// browser asking again. It matches "Entire screen" and "Screen 1", hence the
-		// language. If nothing matches, the browser shows its own chooser.
-		"--auto-select-desktop-capture-source=creen", "--lang=en-US",
-		"--autoplay-policy=no-user-gesture-required",
-		"--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows",
-		"--disable-features=WebRtcHideLocalIpsWithMdns,CalculateNativeWinOcclusion,Translate,msSmartScreenProtection",
-	}
+	c.AdditionalBrowserArgs = browserArgs
 	c.SetPermission(edge.CoreWebView2PermissionKindMicrophone, edge.CoreWebView2PermissionStateAllow)
 	c.SetPermission(edge.CoreWebView2PermissionKindCamera, edge.CoreWebView2PermissionStateAllow)
 	c.MessageCallback = func(s string, _ *edge.ICoreWebView2, _ *edge.ICoreWebView2WebMessageReceivedEventArgs) {

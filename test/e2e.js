@@ -133,7 +133,7 @@ const sh = (m, cmd, ...a) => execFileSync(cmd, a, { env: m.env, input: m.input }
   await v.evaluate(() => document.getElementById('screen').blur());
   await sleep(700);
   const seen = fs.readFileSync(log, 'utf8');
-  for (const need of ['ButtonPress', 'ButtonRelease', 'button 5', 'keysym 0x67, g', 'Shift_L', 'Left']) assert.ok(seen.includes(need), `missing ${need}`);
+  for (const need of ['ButtonPress', 'ButtonRelease', 'button 5', 'button 1', 'keysym 0x67, g', 'Shift_L', 'Left']) assert.ok(seen.includes(need), `missing ${need}`);
   assert.ok(/KeyRelease[^\n]*\n[^\n]*\n[^\n]*keysym 0x68, h/.test(seen), 'stuck key');
   await v.keyboard.up('KeyH');
   step('mouse, wheel, keyboard, no stuck keys');

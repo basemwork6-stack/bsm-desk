@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	version = "2.0.1"
+	version    = "2.0.2"
 	askTimeout = 60 * time.Second
 	maxClip    = 60000
 )
@@ -710,6 +710,9 @@ func init() {
 				var e inputEvent
 				x.get(0, &e)
 				a.input.apply(e)
+				if a.input.ignored == 15 { // said once until it works again
+					s.push("blocked", nil)
+				}
 			}
 			return nil, nil
 		}},

@@ -737,15 +737,23 @@ func (e *Chromium) Close() {
 
 // EvalWithGesture runs a script as if a click had started it.
 func (e *Chromium) EvalWithGesture(script string) error {
+	return e.DevTools("Runtime.evaluate", map[string]any{"userGesture": true, "expression": script})
+}
+
+// DevTools sends one DevTools protocol command without waiting for its answer.
+func (e *Chromium) DevTools(method string, params map[string]any) error {
 	if e.webview == nil || e.shuttingDown {
 		return errors.New("closed")
 	}
-	params, err := json.Marshal(map[string]any{"userGesture": true, "expression": script})
+	text, err := json.Marshal(params)
 	if err != nil {
 		return err
 	}
-	name, _ := windows.UTF16PtrFromString("Runtime.evaluate")
-	args, err := windows.UTF16PtrFromString(string(params))
+	name, err := windows.UTF16PtrFromString(method)
+	if err != nil {
+		return err
+	}
+	args, err := windows.UTF16PtrFromString(string(text))
 	if err != nil {
 		return err
 	}

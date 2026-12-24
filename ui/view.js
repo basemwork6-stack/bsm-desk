@@ -79,6 +79,7 @@ function start() {
       area.classList.toggle('control', perms.control);
       for (const id of ['win', 'taskmgr']) $(id).disabled = !perms.control;
     } else if (m.k === 'switch-ask') askSwap('يطلب الجهاز الآخر أن يتحكم بجهازك. إذا وافقت فسيرى شاشتك ويتحكم بها.', true);
+    else if (m.k === 'blocked') { togglePanel(true); peer.say('توجد على الجهاز الآخر نافذة تعمل بصلاحيات المدير، ولا يسمح ويندوز بالتحكم بها. للتحكم بكل النوافذ شغّل BSM Desk على ذلك الجهاز بالزر الأيمن ثم «تشغيل كمسؤول».', 'sys'); }
     else if (m.k === 'nocapture') { togglePanel(true); peer.say('تعذّر على الجهاز الآخر التقاط شاشته', 'sys'); }
   });
 }
@@ -129,7 +130,7 @@ area.addEventListener('pointerdown', (e) => {
   if (!can()) return;
   const p = spot(e);
   if (!p?.inside) return;
-  e.preventDefault();
+  // No preventDefault here: it would stop the mousedown and mouseup below
   area.focus();
   area.setPointerCapture(e.pointerId);
 });

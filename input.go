@@ -16,6 +16,7 @@ type inputBackend interface {
 	button(b int, down bool)
 	wheel(dx, dy int)
 	key(code [2]uint16, down bool)
+	blocked() bool // Windows ignored the last move: a window with higher rights is in front
 }
 
 // injector applies the remote side's events and remembers what is held down, so
@@ -24,10 +25,11 @@ type injector struct {
 	backend inputBackend
 	keys    map[string]bool
 	buttons map[int]bool
+	ignored int // moves in a row without effect
 }
 
 func newInjector() *injector {
-	return &injector{newInputBackend(), map[string]bool{}, map[int]bool{}}
+	return &injector{backend: newInputBackend(), keys: map[string]bool{}, buttons: map[int]bool{}}
 }
 
 func limit(v, lo, hi float64) float64 {
@@ -41,6 +43,11 @@ func (i *injector) apply(e inputEvent) {
 	switch e.K {
 	case "m":
 		i.backend.move(limit(e.X, 0, 1), limit(e.Y, 0, 1))
+		if i.backend.blocked() {
+			i.ignored++
+		} else {
+			i.ignored = 0
+		}
 	case "b":
 		if e.B < 0 || e.B > 4 || (e.D == 0 && !i.buttons[e.B]) {
 			return

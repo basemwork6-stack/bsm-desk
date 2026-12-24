@@ -119,4 +119,5 @@ func (x *xInput) wheel(dx, dy int) {
 		xdo("click", "4")
 	}
 }
+func (x *xInput) blocked() bool { return false }
 func (x *xInput) key(c [2]uint16, down bool) { xdo("key"+updown(down), strconv.Itoa(int(c[1])+8)) }

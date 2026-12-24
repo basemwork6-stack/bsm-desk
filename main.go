@@ -7,7 +7,13 @@ import (
 	"path/filepath"
 )
 
+// selfTest replaces the program in the build made with -tags selftest.
+var selfTest func() bool
+
 func main() {
+	if selfTest != nil && selfTest() {
+		return
+	}
 	hidden := flag.Bool("hidden", false, "start in the tray")
 	data := flag.String("data", "", "settings folder")
 	flag.Parse()
