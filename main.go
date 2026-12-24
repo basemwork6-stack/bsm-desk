@@ -16,7 +16,14 @@ func main() {
 	}
 	hidden := flag.Bool("hidden", false, "start in the tray")
 	data := flag.String("data", "", "settings folder")
+	replace := flag.Bool("replace", false, "take over from the running copy")
+	remove := flag.Bool("uninstall", false, "remove the installed program")
+	printer := flag.String("add-printer", "", "add the BSM Desk printer that writes into this file")
 	flag.Parse()
+	if *printer != "" {
+		printerSetup(*printer)
+		return
+	}
 	dir := *data
 	if dir == "" {
 		dir = portableDir()
@@ -28,7 +35,11 @@ func main() {
 		}
 		dir = filepath.Join(base, "BSMDesk")
 	}
-	runShell(dir, *hidden)
+	if *remove {
+		uninstall(trayTitle(dir))
+		return
+	}
+	runShell(dir, *hidden, *replace)
 }
 
 // portableDir is a folder named BSM-Desk-data beside the program, if there is one.

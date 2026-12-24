@@ -10,7 +10,6 @@ import (
 	"runtime"
 	"runtime/debug"
 	"sync"
-	"time"
 	"unsafe"
 
 	"github.com/wailsapp/go-webview2/pkg/edge"
@@ -552,25 +551,21 @@ func needWebView() {
 	os.Exit(1)
 }
 
-func runShell(dir string, hidden bool) {
+func trayTitle(dir string) string { return "BSMDesk " + dir }
+
+func runShell(dir string, hidden, replace bool) {
 	runtime.LockOSThread()
 	os.MkdirAll(dir, 0o700)
 	instance, _, _ = pGetModuleHandle.Call(0)
-	trayTitle := "BSMDesk " + dir
-	// A second start just shows the running copy
+	// A second start shows the running copy, unless that one is older
 	mutexName := "BSMDesk-" + b64.EncodeToString([]byte(dir))
 	if len(mutexName) > 200 {
 		mutexName = mutexName[:200]
 	}
 	if _, err := windows.CreateMutex(nil, false, u16(mutexName)); errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
-		for range 20 {
-			if h, _, _ := pFindWindow.Call(uintptr(unsafe.Pointer(u16(classTray))), uintptr(unsafe.Pointer(u16(trayTitle)))); h != 0 {
-				pPostMessage.Call(h, wmShowMain, 0, 0)
-				return
-			}
-			time.Sleep(100 * time.Millisecond)
+		if !replaceRunning(trayTitle(dir), replace) {
+			return
 		}
-		return
 	}
 	openLog(dir)
 	needWebView()
@@ -585,7 +580,10 @@ func runShell(dir string, hidden bool) {
 	if theApp, err = newApp(dir, downloads); err != nil {
 		fatal(err)
 	}
-	trayWnd, _, _ = pCreateWindowEx.Call(0, uintptr(unsafe.Pointer(u16(classTray))), uintptr(unsafe.Pointer(u16(trayTitle))), 0, 0, 0, 0, 0, 0, 0, instance, 0)
+	trayWnd, _, _ = pCreateWindowEx.Call(0, uintptr(unsafe.Pointer(u16(classTray))), uintptr(unsafe.Pointer(u16(trayTitle(dir)))), 0, 0, 0, 0, 0, 0, 0, instance, 0)
+	for _, m := range []uintptr{wmShowMain, wmClose} { // when running as administrator, still hear from an ordinary copy
+		user32.NewProc("ChangeWindowMessageFilterEx").Call(trayWnd, m, 1, 0)
+	}
 	trayMu.Lock()
 	tray = notifyIcon{Wnd: trayWnd, ID: 1, Flags: 7, Msg: wmTray, Icon: appIcon}
 	tray.Size = uint32(unsafe.Sizeof(tray))
@@ -624,6 +622,14 @@ func dpapi(b []byte, protect bool) ([]byte, error) {
 }
 
 func setAutostart(on bool) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	return autostartFor(exe, on)
+}
+
+func autostartFor(exe string, on bool) error {
 	k, _, err := registry.CreateKey(registry.CURRENT_USER, `Software\Microsoft\Windows\CurrentVersion\Run`, registry.SET_VALUE)
 	if err != nil {
 		return err
@@ -635,12 +641,14 @@ func setAutostart(on bool) error {
 		}
 		return err
 	}
-	exe, err := os.Executable()
-	if err != nil {
-		return err
-	}
 	return k.SetStringValue("BSMDesk", `"`+exe+`" -hidden`)
 }
+
+func systemState() map[string]any {
+	return map[string]any{"windows": true, "installed": isInstalled(), "admin": elevated(), "printer": hasPrinter()}
+}
+
+func askPrinter(file string) error { return runElevated(`-add-printer "` + file + `"`) }
 
 func openFolder(dir string) error { return exec.Command("explorer.exe", dir).Start() }
 
@@ -652,5 +660,6 @@ func openLog(dir string) {
 		log.SetOutput(f)
 		debug.SetCrashOutput(f, debug.CrashOptions{})
 	}
-	log.Print("BSM Desk ", version)
+	exe, _ := os.Executable()
+	log.Print("BSM Desk ", version, " ", exe, " administrator: ", elevated())
 }

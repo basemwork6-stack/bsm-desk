@@ -6,6 +6,7 @@ let quality = 'balanced';
 let restarts = 0;
 let failed = '';
 let mode;
+let shape = '';
 const QUALITY = {
   smooth: { hint: 'motion', rate: 2.5e6, scale: 1.5, fps: 30 },
   balanced: { hint: 'motion', rate: 8e6, scale: 1, fps: 30 },
@@ -27,7 +28,7 @@ window.startCapture = async () => {
   try {
     const stream = await navigator.mediaDevices.getDisplayMedia({ video: { displaySurface: 'monitor', frameRate: { ideal: 30, max: 30 } }, audio: false });
     const [track] = stream.getVideoTracks();
-    desk.call('host:log', `capture: ${track.label} ${JSON.stringify(track.getSettings())}`);
+    desk.call('session:log', `capture: ${track.label} ${JSON.stringify(track.getSettings())}`);
     if ((track.getSettings().displaySurface || 'monitor') !== 'monitor') { track.stop(); throw new Error('not a screen'); }
     sender.track?.stop();
     await sender.replaceTrack(track);
@@ -52,7 +53,7 @@ async function capture() {
       setTimeout(() => reject(new Error('timeout')), 60000);
       desk.call('host:capture').catch(reject);
     });
-  } catch (e) { desk.call('host:log', `capture failed: ${e}`); failed = String(e); peer.say(`تعذّر التقاط الشاشة (${e.name || e})`, 'sys'); }
+  } catch (e) { desk.call('session:log', `capture failed: ${e}`); failed = String(e); peer.say(`تعذّر التقاط الشاشة (${e.name || e})`, 'sys'); }
 }
 
 function showPerms() {
@@ -74,6 +75,8 @@ function showPerms() {
   setupCall(peer);
   if (info.byPerson && (mode === 'voice' || mode === 'video')) peer.expectCall();
   desk.on('signal', (m) => peer.signal(m).catch(console.error));
+  desk.on('cursor', (c) => { shape = c; peer.send({ k: 'cursor', c }); });
+  desk.on('arrived', (a) => peer.send({ k: 'arrived', a }));
   desk.on('blocked', () => peer.send({ k: 'blocked' }));
   desk.on('output', async (t) => {
     // Sent in small pieces, and only as fast as the other side takes them
@@ -81,7 +84,11 @@ function showPerms() {
     while (peer.ctl.readyState === 'open' && peer.ctl.bufferedAmount > 256 * 1024) await new Promise((r) => { setTimeout(r, 50); });
     desk.call('host:output-ok');
   });
-  peer.addEventListener('open', () => { sendInfo(); if (failed) peer.send({ k: 'nocapture' }); });
+  peer.addEventListener('open', () => {
+    sendInfo();
+    if (shape) peer.send({ k: 'cursor', c: shape });
+    if (info.peerVersion !== info.version) peer.say(`الجهاز المتصل يعمل بنسخة مختلفة (${info.peerVersion || 'أقدم من 2.2'})، وهذا الجهاز بالنسخة ${info.version}. النسخ الأقدم من 2.0.2 لا ترسل نقر الماوس. شغّل النسخة نفسها على الجهازين.`, 'sys');
+    if (failed) peer.send({ k: 'nocapture' }); });
   peer.addEventListener('ctl', async ({ detail: m }) => {
     if ('mbwk'.includes(m.k) || m.k === 'up') desk.input(m);
     else if (m.k === 'quality' && Object.hasOwn(QUALITY, m.q)) { quality = m.q; tune(); }
@@ -89,6 +96,7 @@ function showPerms() {
       if (m.t) peer.say(`نُفّذ الأمر: ${m.t.slice(0, 4000)}`, 'sys');
       desk.call('host:command', m.t).catch(() => peer.send({ k: 'command-no' }));
     } else if (m.k === 'command-stop') { peer.say('أوقف الجهاز الآخر الأمر الجاري', 'sys'); desk.call('host:command-stop'); }
+    else if (m.k === 'control-ask' && !perms.control) peer.say('يطلب الجهاز الآخر التحكم بهذا الجهاز. إن وافقت فضع علامة على «السماح بالتحكم» في أعلى هذه النافذة.', 'sys');
     else if (m.k === 'switch-token') desk.call('switch:take', m.token);
     else if (m.k === 'switch-no') { $('swap').disabled = false; peer.say('لم يوافق الجهاز الآخر على تبديل الأدوار', 'sys'); }
   });

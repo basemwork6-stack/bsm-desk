@@ -3,6 +3,7 @@ const $ = (id) => document.getElementById(id);
 const pretty = (id) => String(id).replace(/(\d{3})(?=\d)/g, '$1 ');
 const digits = (t) => t.replace(/[٠-٩]/g, (c) => c.charCodeAt(0) - 0x660).replace(/\D/g, '').slice(0, 9);
 let st;
+let editing = false;
 
 let mode = 'control';
 const HINTS = {
@@ -57,18 +58,37 @@ function tile(r) {
   const name = document.createElement('span');
   name.className = 'mute';
   name.dir = 'auto';
-  name.textContent = r.name || 'جهاز';
+  name.textContent = r.label || r.name || 'جهاز';
   text.append(num, name);
   go.append(icon('screen'), text);
   go.addEventListener('click', () => connect(r.id, 'control'));
   const acts = document.createElement('div');
   acts.append(
+    iconButton('pen', 'تعديل الاسم', () => rename(r, li)),
     iconButton('file', 'ملفات', () => connect(r.id, 'files')),
     iconButton('camera', 'مكالمة فيديو', () => connect(r.id, 'video')),
     iconButton('x', 'إزالة من القائمة', () => desk.call('main:forget', r.id)),
   );
   li.append(go, acts);
   return li;
+}
+
+// The name is edited in place; an empty one brings back the device's own name
+function rename(r, li) {
+  const form = document.createElement('form');
+  const input = document.createElement('input');
+  input.maxLength = 60;
+  input.value = r.label || r.name;
+  input.setAttribute('aria-label', 'اسم الجهاز');
+  const ok = document.createElement('button');
+  ok.className = 'primary';
+  ok.textContent = 'حفظ';
+  form.append(input, ok);
+  form.addEventListener('submit', (e) => { e.preventDefault(); editing = false; desk.call('main:rename', r.id, input.value); });
+  input.addEventListener('keydown', (e) => { if (e.key === 'Escape') { editing = false; render(st); } });
+  editing = true;
+  li.replaceChildren(form);
+  input.select();
 }
 
 function render(s) {
@@ -81,7 +101,13 @@ function render(s) {
   $('ready').textContent = good ? 'جاهز' : 'الشبكة المحلية فقط';
   $('ready').parentElement.classList.toggle('on', good);
   $('norecent').hidden = s.recents.length > 0;
-  $('recents').replaceChildren(...s.recents.map(tile));
+  if (!editing) $('recents').replaceChildren(...s.recents.map(tile));
+  $('myname').textContent = s.name;
+  $('installbox').hidden = !s.system.windows || s.system.installed;
+  $('syscard').hidden = !s.system.windows;
+  $('printerstate').textContent = s.system.printer ? 'الطابعة مضافة' : '';
+  $('adminstate').textContent = s.system.admin ? 'يعمل الآن كمسؤول' : '';
+  $('admin').disabled = !!s.system.admin;
   const view = ['grid', 'list', 'strip'].includes(s.view) ? s.view : 'grid';
   $('recentbox').className = s.recents.length ? view : 'empty';
   for (const b of document.querySelectorAll('[data-view]')) b.setAttribute('aria-checked', b.dataset.view === view);
@@ -118,6 +144,16 @@ $('fold').addEventListener('click', () => fold(!$('lowbody').hidden));
 $('prev').addEventListener('click', () => $('recents').scrollBy({ left: 260, behavior: 'smooth' }));
 $('next').addEventListener('click', () => $('recents').scrollBy({ left: -260, behavior: 'smooth' }));
 $('gopw').addEventListener('click', () => { tab('prefs'); $('pw').focus(); });
+$('goname').addEventListener('click', () => { tab('prefs'); $('name').select(); });
+$('install').addEventListener('click', async () => {
+  $('install').disabled = true;
+  $('installtext').textContent = 'جارٍ التثبيت…';
+  $('installtext').textContent = await desk.call('main:install') || 'تم التثبيت. يُفتح البرنامج المثبّت الآن.';
+  $('install').disabled = false;
+});
+$('printer').addEventListener('click', () => desk.call('main:printer'));
+$('admin').addEventListener('click', () => desk.call('main:admin'));
+window.addEventListener('focus', () => desk.call('main:state').then(render));
 $('folder').addEventListener('click', () => desk.call('main:folder'));
 $('copy').addEventListener('click', async () => {
   await desk.call('main:copy', st.id);

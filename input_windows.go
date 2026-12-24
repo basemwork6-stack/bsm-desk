@@ -1,7 +1,9 @@
 package main
 
 import (
+	"log"
 	"math"
+	"sync"
 	"unsafe"
 )
 
@@ -31,9 +33,19 @@ type winInput struct{ target, before point }
 
 func newInputBackend() inputBackend { return &winInput{} }
 
+var inputFailed bool
+
+func sendInput(in unsafe.Pointer, size uintptr) {
+	n, _, err := pSendInput.Call(1, uintptr(in), size)
+	if failed := n == 0; failed != inputFailed { // said once each time it changes
+		inputFailed = failed
+		log.Print("input refused: ", failed, " ", err)
+	}
+}
+
 func sendMouse(flags uint32, dx, dy, data int32) {
 	in := mouseInput{Dx: dx, Dy: dy, Data: uint32(data), Flags: flags}
-	pSendInput.Call(1, uintptr(unsafe.Pointer(&in)), unsafe.Sizeof(in))
+	sendInput(unsafe.Pointer(&in), unsafe.Sizeof(in))
 }
 
 func (in *winInput) move(x, y float64) {
@@ -77,8 +89,36 @@ func (*winInput) key(code [2]uint16, down bool) {
 	if !down {
 		in.Flags |= 0x2
 	}
-	pSendInput.Call(1, uintptr(unsafe.Pointer(&in)), unsafe.Sizeof(in))
+	sendInput(unsafe.Pointer(&in), unsafe.Sizeof(in))
 }
+
+type cursorInfo struct {
+	Size, Flags uint32
+	Cursor      uintptr
+	At          point
+}
+
+var cursorShapes = sync.OnceValue(func() map[uintptr]string {
+	shapes := map[uintptr]string{}
+	for id, name := range map[uintptr]string{32513: "text", 32514: "wait", 32515: "crosshair", 32642: "nwse-resize", 32643: "nesw-resize", 32644: "ew-resize", 32645: "ns-resize", 32646: "move", 32648: "not-allowed", 32649: "pointer", 32650: "progress", 32651: "help"} {
+		if h, _, _ := pLoadCursor.Call(0, id); h != 0 {
+			shapes[h] = name
+		}
+	}
+	return shapes
+})
+
+func (*winInput) cursor() string {
+	c := cursorInfo{}
+	c.Size = uint32(unsafe.Sizeof(c))
+	user32.NewProc("GetCursorInfo").Call(uintptr(unsafe.Pointer(&c)))
+	if s := cursorShapes()[c.Cursor]; s != "" {
+		return s
+	}
+	return "default" // the arrow, and the shapes programs draw themselves
+}
+
+func (*winInput) refused() bool { return inputFailed }
 
 func (in *winInput) blocked() bool {
 	var now point

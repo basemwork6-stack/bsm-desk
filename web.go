@@ -60,6 +60,14 @@ func startWeb(a *app) (*webServer, error) {
 			json.NewEncoder(rw).Encode(got)
 			return
 		}
+		if rest == "doc" {
+			var path string
+			done := make(chan struct{})
+			a.post(func() { path = v.(*session).doc; close(done) })
+			<-done
+			serveDoc(rw, r, path)
+			return
+		}
 		r2 := r.Clone(r.Context())
 		r2.URL.Path = "/" + rest
 		static.ServeHTTP(rw, r2)

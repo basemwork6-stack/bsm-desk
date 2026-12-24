@@ -41,6 +41,7 @@ type receiver struct {
 	mu   sync.Mutex
 	dir  string
 	open map[string]*inFile
+	last [2]string // id and path of the last complete file
 }
 
 func (r *receiver) begin(id, name string, size int64) (string, error) {
@@ -111,7 +112,17 @@ func (r *receiver) end(id string) (string, error) {
 	if err := f.f.Close(); err != nil {
 		return "", err
 	}
+	r.last = [2]string{id, f.target}
 	return filepath.Base(f.target), os.Rename(f.target+".part", f.target)
+}
+
+func (r *receiver) finished(id string) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.last[0] != id {
+		return ""
+	}
+	return r.last[1]
 }
 
 func (r *receiver) drop(id string) {

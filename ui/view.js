@@ -3,6 +3,11 @@ let peer;
 let info;
 let perms = { control: false };
 let ended = false;
+let older = '';
+let clicked = false;
+let told = false;
+let lost;
+const note = (t) => desk.call('session:log', t);
 let mode = 'dial';
 const video = $('video');
 const area = $('screen');
@@ -43,6 +48,7 @@ function dial(pw) {
 function finish(reason) {
   if (ended) return;
   ended = true;
+  clearTimeout(lost);
   if (document.fullscreenElement) document.exitFullscreen();
   $('bar').hidden = true;
   $('side').hidden = true;
@@ -67,6 +73,10 @@ function start() {
   };
   peer.addEventListener('open', () => { $('bar').hidden = false;
     $('over').hidden = true;
+    if (older) {
+      togglePanel(true);
+      peer.say(`الجهاز الآخر يعمل بنسخة مختلفة (${older})، وهذا الجهاز بالنسخة ${info.version}. شغّل النسخة نفسها على الجهازين.`, 'sys');
+    }
     if (info.mode === 'control') return area.focus();
     if (info.mode === 'commands') return openTerm();
     togglePanel(true);
@@ -77,8 +87,15 @@ function start() {
   peer.addEventListener('ctl', ({ detail: m }) => {
     if (m.k === 'info') {
       perms = m.perms;
-      area.classList.toggle('control', perms.control);
+      note(`allowed ${JSON.stringify(perms)}`);
+      $('viewonly').hidden = perms.control || info.mode !== 'control';
+      if (!perms.control) video.style.cursor = area.style.cursor = '';
       for (const id of ['win', 'taskmgr']) $(id).disabled = !perms.control;
+    } else if (m.k === 'cursor' && /^[a-z-]{1,20}$/.test(m.c)) video.style.cursor = area.style.cursor = perms.control ? m.c : '';
+    else if (m.k === 'arrived') {
+      note(`arrived ${JSON.stringify(m.a)}`);
+      if (m.a?.clicks > 0) clearTimeout(lost);
+      if (m.a?.refused && !told) { told = true; togglePanel(true); peer.say('وصل الماوس إلى الجهاز الآخر، لكن ويندوز هناك رفضه. قد يكون برنامج حماية يمنع التحكم، أو تكون الشاشة مقفلة.', 'sys'); }
     } else if (m.k === 'switch-ask') askSwap('يطلب الجهاز الآخر أن يتحكم بجهازك. إذا وافقت فسيرى شاشتك ويتحكم بها.', true);
     else if (m.k === 'blocked') { togglePanel(true); peer.say('توجد على الجهاز الآخر نافذة تعمل بصلاحيات المدير، ولا يسمح ويندوز بالتحكم بها. للتحكم بكل النوافذ شغّل BSM Desk على ذلك الجهاز بالزر الأيمن ثم «تشغيل كمسؤول».', 'sys'); }
     else if (m.k === 'output' && typeof m.t === 'string') print(m.t);
@@ -89,7 +106,7 @@ function start() {
 
 desk.on('signal', (m) => {
   if (m.type === 'status') {
-    if (m.status === 'accepted') { $('who').textContent = m.name || info.peerId; perms = m.perms; start(); }
+    if (m.status === 'accepted') { $('who').textContent = m.name || info.peerId; perms = m.perms; if (m.version !== info.version) older = m.version || 'أقدم من 2.2'; start(); }
     else if (m.status === 'badpass' || m.status === 'nopass') { mode = 'dial'; overlay(...STATUS[m.status], { pw: true, go: 'اتصال' }); $('pw').select(); }
     else if (STATUS[m.status]) { mode = 'again'; overlay(...STATUS[m.status], m.status === 'waiting' ? {} : { go: 'محاولة أخرى' }); }
   } else if (m.type === 'closed') finish(m.reason);
@@ -102,6 +119,7 @@ $('box').addEventListener('submit', (e) => {
   dial($('pw').value);
   $('pw').value = '';
 });
+$('askcontrol').addEventListener('click', () => { if (peer.send({ k: 'control-ask' })) { $('askcontrol').disabled = true; setTimeout(() => { $('askcontrol').disabled = false; }, 5000); } });
 $('cancel').addEventListener('click', () => desk.call('session:end'));
 $('end').addEventListener('click', () => desk.call('session:end'));
 
@@ -139,7 +157,7 @@ area.addEventListener('pointerdown', (e) => {
 });
 // mousedown and mouseup, because pointer events fire once when several buttons are held
 area.addEventListener('mousedown', (e) => {
-  if (!can()) return;
+  if (!can()) { if (peer && !ended) note(`click not sent: control ${perms.control}, cover ${!$('over').hidden}, question ${$('confirm').open}`); return; }
   const p = spot(e);
   if (!p?.inside) return;
   e.preventDefault();
@@ -147,6 +165,11 @@ area.addEventListener('mousedown', (e) => {
   flush();
   held.add(e.button);
   send({ k: 'b', b: e.button, d: 1 });
+  if (!clicked) {
+    clicked = true;
+    note(`first click sent at ${p.x.toFixed(3)},${p.y.toFixed(3)}, channel ${peer.ctl.readyState}, waiting ${peer.ctl.bufferedAmount}`);
+    lost = setTimeout(() => { note('first click not confirmed'); togglePanel(true); peer.say('لم يؤكد الجهاز الآخر وصول النقر. أعد الاتصال، وإن تكرر ذلك فأرسل سجل الأعطال من الإعدادات.', 'sys'); }, 4000);
+  }
 });
 window.addEventListener('mouseup', (e) => {
   if (!held.delete(e.button) || !can()) return;

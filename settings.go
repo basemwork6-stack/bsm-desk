@@ -15,8 +15,9 @@ type perms struct {
 }
 
 type recent struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Label string `json:"label,omitempty"` // the name given to it here
 }
 
 type settings struct {

@@ -1,6 +1,6 @@
 <!doctype html><html lang="ar" dir="rtl" translate="no"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src blob: mediastream:; connect-src 'self'"><title>BSM Desk</title><link rel="stylesheet" href="style.css"></head>
 <body class="view">
-<div class="bar" id="bar" hidden><strong id="who"></strong><span class="mute num" id="stats"></span><span class="grow"></span>
+<div class="bar" id="bar" hidden><strong id="who"></strong><span class="mute num" id="stats"></span><span class="viewonly" id="viewonly" hidden>مشاهدة فقط: التحكم موقوف على الجهاز الآخر <button id="askcontrol">طلب التحكم</button></span><span class="grow"></span>
 <select id="quality" class="only-control" aria-label="الجودة"><option value="smooth">أسرع</option><option value="balanced" selected>متوازن</option><option value="sharp">أوضح</option></select>
 <button class="only-control" id="win" title="زر ويندوز في الجهاز الآخر">زر ويندوز</button><button class="only-control" id="taskmgr">مدير المهام</button>
 <button class="only-control" id="full">ملء الشاشة</button><button class="only-control only-commands" id="panel" aria-pressed="false">ملفات ومحادثة</button><button class="only-control" id="swap" title="اجعل الجهاز الآخر يتحكم بجهازك">تبديل الأدوار</button><button class="danger" id="end">إنهاء</button></div>
@@ -13,6 +13,6 @@
 <div class="row" id="incall" hidden><button type="button" id="mute" aria-pressed="false">كتم الصوت</button><button type="button" id="cam" aria-pressed="false">الكاميرا</button><button type="button" class="danger" id="hang">إنهاء المكالمة</button></div></section>
 <div class="row" id="callbar"><button type="button" class="grow" id="callvoice">مكالمة صوتية</button><button type="button" class="grow" id="callvideo">مكالمة فيديو</button></div>
 <div class="log" id="log" aria-live="polite"></div><p class="mute">يمكنك أيضًا سحب الملفات وإفلاتها هنا.</p>
-<form class="compose" id="compose"><input id="text" placeholder="اكتب رسالة" aria-label="رسالة" autocomplete="off"><button type="button" id="pick">إرسال ملف</button><input type="file" id="files" multiple hidden></form></aside></div>
+<form class="compose" id="compose"><input id="text" placeholder="اكتب رسالة" aria-label="رسالة" autocomplete="off"><button type="button" id="pick">إرسال ملف</button><button type="button" id="print">طباعة</button><input type="file" id="files" multiple hidden><input type="file" id="papers" accept=".pdf,.png,.jpg,.jpeg,.txt" hidden></form></aside></div>
 <dialog id="confirm"><h2>تبديل الأدوار</h2><p id="confirmtext"></p><div class="actions"><button id="no">إلغاء</button><button class="primary" id="yes">تبديل</button></div></dialog>
 <script src="bridge.js"></script><script src="peer.js"></script><script src="call.js"></script><script src="view.js"></script></body></html>

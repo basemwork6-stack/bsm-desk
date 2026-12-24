@@ -7,6 +7,7 @@ desk.call('ask:info').then((i) => {
   }[i.mode];
   $('yes').textContent = i.mode === 'voice' || i.mode === 'video' ? 'رد' : 'موافقة';
   if (i.mode !== 'control') for (const e of document.querySelectorAll('.only-control')) e.hidden = true;
+  if (i.elevated) $('rights').textContent = 'بصلاحيات المدير الكاملة';
   $('cmdnote').hidden = i.mode !== 'commands';
   if (i.mode === 'files') for (const b of boxes) if (b.dataset.perm === 'files') i.perms.files = true;
   $('id').textContent = i.peerId.replace(/(\d{3})(?=\d)/g, '$1 ');

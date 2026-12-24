@@ -27,6 +27,13 @@ class Peer extends EventTarget {
       const t = $('text').value.trim().slice(0, 4000);
       if (t && this.send({ k: 'chat', t })) { this.say(t, 'mine'); $('text').value = ''; }
     });
+    $('print').addEventListener('click', () => $('papers').click());
+    $('papers').addEventListener('change', () => { this.sendFiles([...$('papers').files], true); $('papers').value = ''; });
+    // Printed here on the "BSM Desk" printer: goes to the other computer
+    desk.on('print', async () => {
+      const r = await fetch('doc');
+      if (r.ok) this.sendFiles([new File([await r.blob()], `طباعة ${new Date().toLocaleTimeString('en-GB').replaceAll(':', '-')}.pdf`)], true);
+    });
     $('pick').addEventListener('click', () => $('files').click());
     $('files').addEventListener('change', () => { this.sendFiles([...$('files').files]); $('files').value = ''; });
   }
@@ -106,11 +113,11 @@ class Peer extends EventTarget {
   }
 
   // ---- sending ----
-  sendFiles(files) {
+  sendFiles(files, print = false) {
     if (this.file.readyState !== 'open') return;
     this.emit('activity');
     for (const f of files) {
-      const job = { f, id: crypto.randomUUID(), ui: this.row(f.name, f.size, true), acked: 0 };
+      const job = { f, print, id: crypto.randomUUID(), ui: this.row(f.name, f.size, true), acked: 0 };
       job.ui.cancel.addEventListener('click', () => { job.stop = 'أُلغي الإرسال'; job.wake?.(); if (this.queue.indexOf(job) > 0) { this.queue.splice(this.queue.indexOf(job), 1); job.ui.finish(job.stop); } });
       this.queue.push(job);
     }
@@ -122,7 +129,7 @@ class Peer extends EventTarget {
     while (this.queue.length) {
       const job = this.queue[0];
       try { await this.sendOne(job); } catch (e) { console.error(e); job.stop ||= 'تعذّر إرسال الملف. إن كان مجلدًا فاضغطه أولًا في ملف ZIP'; this.fileMsg({ f: 'abort', id: job.id }); }
-      job.ui.finish(job.stop || 'وصل الملف إلى الجهاز الآخر');
+      job.ui.finish(job.stop || (job.print ? 'وصل المستند، وفُتحت نافذة الطباعة على الجهاز الآخر' : 'وصل الملف إلى الجهاز الآخر'));
       this.queue.shift();
     }
     this.pumping = false;
@@ -137,7 +144,7 @@ class Peer extends EventTarget {
       job.wake();
     });
     await f.slice(0, 1).arrayBuffer(); // fails early for folders and unreadable files
-    this.fileMsg({ f: 'offer', id, name: f.name, size: f.size });
+    this.fileMsg({ f: 'offer', id, name: f.name, size: f.size, print: job.print });
     await until(() => job.ready);
     let sent = 0;
     while (sent < f.size && !job.stop) {
@@ -179,7 +186,7 @@ class Peer extends EventTarget {
     if (m.f === 'offer') {
       try {
         const name = await desk.call('file:begin', m.id, m.name, m.size);
-        this.incoming = { id: m.id, size: m.size, got: 0, held: [], heldBytes: 0, ui: this.row(name, m.size, false) };
+        this.incoming = { print: m.print === true, id: m.id, size: m.size, got: 0, held: [], heldBytes: 0, ui: this.row(name, m.size, false) };
         const me = this.incoming;
         me.ui.cancel.addEventListener('click', () => this.refuse(me, 'أُلغي الاستلام'));
         this.fileMsg({ f: 'ready', id: m.id });
@@ -191,7 +198,12 @@ class Peer extends EventTarget {
     else if (m.f === 'no' && job) { job.stop = 'الجهاز الآخر لا يقبل هذا الملف'; job.wake?.(); }
     else if (m.f === 'end' && r) {
       this.incoming = null;
-      try { await desk.call('file:end', r.id); r.ui.finish('حُفظ في التنزيلات، مجلد BSM Desk', true); this.fileMsg({ f: 'done', id: r.id }); }
+      try { 
+        await desk.call('file:end', r.id);
+        r.ui.finish('حُفظ في التنزيلات، مجلد BSM Desk', true);
+        this.fileMsg({ f: 'done', id: r.id });
+        if (r.print) desk.call('file:print', r.id).catch(() => this.say('لا يمكن طباعة هذا النوع من الملفات مباشرة. افتحه واطبعه من برنامجه', 'sys'));
+      }
       catch { r.ui.finish('لم يكتمل الملف'); this.fileMsg({ f: 'no', id: r.id }); }
     } else if (m.f === 'abort' && r) { this.incoming = null; await desk.call('file:abort', r.id); r.ui.finish('ألغى الجهاز الآخر الإرسال'); }
   }

@@ -28,7 +28,9 @@ const step = (t) => console.log(`ok  ${t}`);
 async function machine(name, display) {
   procs.push(spawn('Xvfb', [display, '-screen', '0', '1280x800x24'], { stdio: 'ignore' }));
   await sleep(600);
-  const env = { ...process.env, DISPLAY: display, LC_ALL: 'C.UTF-8', BSM_DOWNLOADS: path.join(root, name) };
+  const shape = path.join(root, `${name}-cursor`);
+  fs.writeFileSync(shape, 'default');
+  const env = { ...process.env, BSM_CURSOR: shape, DISPLAY: display, LC_ALL: 'C.UTF-8', BSM_DOWNLOADS: path.join(root, name) };
   procs.push(spawn('openbox', [], { env, stdio: 'ignore' }));
   const dir = path.join(root, `${name}-data`);
   fs.mkdirSync(dir);
@@ -72,7 +74,7 @@ async function machine(name, display) {
   const main = await page('main.html');
   await main.waitForFunction(() => /\d/.test(document.getElementById('myid').textContent));
   if (SERVER) await main.waitForFunction(() => document.getElementById('status').textContent === 'متصل بالإنترنت');
-  return { name, display, env, dir, main, page, id: (await main.textContent('#myid')).replace(/\s/g, ''), inbox: path.join(root, name, 'BSM Desk'), count: () => pages.size };
+  return { name, shape, display, env, dir, main, page, id: (await main.textContent('#myid')).replace(/\s/g, ''), inbox: path.join(root, name, 'BSM Desk'), count: () => pages.size };
 }
 const sh = (m, cmd, ...a) => execFileSync(cmd, a, { env: m.env, input: m.input }).toString();
 
@@ -153,7 +155,15 @@ const sh = (m, cmd, ...a) => execFileSync(cmd, a, { env: m.env, input: m.input }
   for (const need of ['ButtonPress', 'ButtonRelease', 'button 5', 'button 1', 'keysym 0x67, g', 'Shift_L', 'Left']) assert.ok(seen.includes(need), `missing ${need}`);
   assert.ok(/KeyRelease[^\n]*\n[^\n]*\n[^\n]*keysym 0x68, h/.test(seen), 'stuck key');
   await v.keyboard.up('KeyH');
+  await sleep(4200);
+  assert.equal(await v.evaluate(() => document.getElementById('log').textContent), '');
   step('mouse, wheel, keyboard, no stuck keys');
+  for (const c of ['text', 'pointer', 'default']) {
+    fs.writeFileSync(B.shape, c);
+    await v.waitForFunction((x) => getComputedStyle(document.getElementById('video')).cursor === x, c);
+  }
+  assert.equal(await v.evaluate(() => document.getElementById('log').textContent), '');
+  step('pointer takes the other screen\'s shape');
 
   await v.click('#panel');
   await v.fill('#text', 'مرحبا'); await v.press('#text', 'Enter');
@@ -192,6 +202,9 @@ const sh = (m, cmd, ...a) => execFileSync(cmd, a, { env: m.env, input: m.input }
 
   await h.click('#control');
   await sleep(400);
+  await v.click('#askcontrol');
+  await h.waitForFunction(() => document.getElementById('log').textContent.includes('يطلب الجهاز الآخر التحكم'));
+  await v.screenshot({ path: `${shots}/viewonly.png` });
   const before = sh(B, 'xdotool', 'getmouselocation');
   await v.evaluate(() => peer.send({ k: 'm', x: 0.9, y: 0.1 }));
   await sleep(400);
@@ -251,6 +264,30 @@ const sh = (m, cmd, ...a) => execFileSync(cmd, a, { env: m.env, input: m.input }
   await gone(A); await gone(B);
   step('files from the first screen');
 
+  // printing: the paper window opens on the other side, both ways
+  v = await call(A, B, { mode: 'files' });
+  h = await accept(B);
+  await v.waitForSelector('#print:visible');
+  const pdf = path.join(root, 'فاتورة.pdf');
+  execFileSync('node', ['-e', `require(${JSON.stringify(require.resolve('playwright-core'))}).chromium.launch({executablePath:process.env.CHROME,args:['--no-sandbox']}).then(async b=>{const p=await b.newPage();await p.setContent('<h1>فاتورة 1</h1>');await p.pdf({path:process.argv[1]});await b.close()})`, pdf], { cwd: path.join(__dirname, '..'), env: process.env });
+  await v.setInputFiles('#papers', [pdf]);
+  let paper = await B.page('print.html');
+  await paper.waitForSelector('#go:enabled');
+  await sleep(1500);
+  await paper.screenshot({ path: `${shots}/print.png` }).catch(() => {});
+  assert.equal(await paper.evaluate(async () => (await (await fetch('doc')).blob()).size), fs.statSync(pdf).size);
+  await paper.close();
+  fs.mkdirSync(path.join(B.dir, 'print'), { recursive: true });
+  fs.copyFileSync(pdf, path.join(B.dir, 'print', 'job.pdf')); // as the "BSM Desk" printer does
+  paper = await A.page('print.html');
+  await paper.waitForSelector('#go:enabled');
+  await paper.close();
+  await v.setInputFiles('#papers', { name: 'x.html', mimeType: 'text/html', buffer: Buffer.from('<script>1</script>') });
+  await h.waitForFunction(() => document.getElementById('log').textContent.includes('لا يمكن طباعة'));
+  await v.click('#end');
+  await gone(A); await gone(B);
+  step('printing both ways, only safe file types');
+
   // with a password nobody is there to agree, so the microphone stays off
   v = await call(A, B, { mode: 'voice', pw: 'long-password' });
   h = await B.page('host.html');
@@ -303,6 +340,12 @@ const sh = (m, cmd, ...a) => execFileSync(cmd, a, { env: m.env, input: m.input }
     await A.main.waitForSelector(`#recentbox.${view} #recents li`);
     await A.main.screenshot({ path: `${shots}/main-${view}.png` });
   }
+  await A.main.click('#recents [title="تعديل الاسم"]');
+  await A.main.fill('#recents input', 'جهاز المحل');
+  await A.main.press('#recents input', 'Enter');
+  await A.main.waitForFunction(() => document.getElementById('recents').textContent.includes('جهاز المحل'));
+  await A.main.evaluate(() => { for (const id of ['installbox', 'syscard']) document.getElementById(id).hidden = false; });
+  await A.main.screenshot({ path: `${shots}/main-named.png` });
   await A.main.click('[data-low=guests]');
   await A.main.screenshot({ path: `${shots}/main-guests.png` });
   console.log('ALL PASSED');

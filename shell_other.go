@@ -8,6 +8,7 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -57,7 +58,7 @@ func (w *testWindow) SetFullscreen(bool) {}
 
 func shellTooltip(string) {}
 
-func runShell(dir string, hidden bool) {
+func runShell(dir string, hidden, replace bool) {
 	var err error
 	if theApp, err = newApp(dir, os.Getenv("BSM_DOWNLOADS")); err != nil {
 		fatal(err)
@@ -87,6 +88,16 @@ func runShell(dir string, hidden bool) {
 
 func seal(b []byte) ([]byte, error)   { return b, nil }
 func unseal(b []byte) ([]byte, error) { return b, nil }
+func elevated() bool                  { return false }
+func isInstalled() bool               { return false }
+func installSelf() error              { return errors.New("windows only") }
+func startInstalled() error           { return nil }
+func runElevated(string) error        { return nil }
+func printerSetup(string)             {}
+func uninstall(string)                {}
+func trayTitle(string) string         { return "" }
+func askPrinter(string) error         { return nil }
+func systemState() map[string]any     { return map[string]any{} }
 func setAutostart(bool) error         { return nil }
 func openFolder(string) error         { return nil }
 
@@ -119,5 +130,12 @@ func (x *xInput) wheel(dx, dy int) {
 		xdo("click", "4")
 	}
 }
+func (x *xInput) refused() bool { return false }
 func (x *xInput) blocked() bool { return false }
+
+// The test writes the shape into a file, as there is no simple way to ask X11.
+func (x *xInput) cursor() string {
+	b, _ := os.ReadFile(os.Getenv("BSM_CURSOR"))
+	return string(b)
+}
 func (x *xInput) key(c [2]uint16, down bool) { xdo("key"+updown(down), strconv.Itoa(int(c[1])+8)) }

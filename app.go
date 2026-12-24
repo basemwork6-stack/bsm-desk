@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	version    = "2.1.0"
+	version    = "2.2.0"
 	askTimeout = 60 * time.Second
 	maxClip    = 60000
 )
@@ -54,6 +54,7 @@ type session struct {
 	token    string
 	peerID   string
 	name     string
+	version  string // of the program on the other side; empty before 2.2
 	mode     string // control, voice, video, files, commands
 	perms    perms
 	link     *link
@@ -66,6 +67,7 @@ type session struct {
 	clipOn   bool
 	files    *receiver
 	console  *console
+	doc      string // the document this window prints or sends to print
 }
 
 type grant struct {
@@ -94,6 +96,7 @@ type app struct {
 	web       *webServer
 	downloads string
 	quitting  bool
+	printing  int      // open print windows
 	tokens    sync.Map // window token -> *session
 }
 
@@ -120,6 +123,7 @@ func newApp(dataDir, downloads string) (*app, error) {
 	}()
 	a.post(a.connectServer)
 	go a.watchClipboard()
+	go a.watchPrinter()
 	return a, nil
 }
 
@@ -192,7 +196,8 @@ func (a *app) state() map[string]any {
 	return map[string]any{
 		"id": a.id, "online": a.online, "configured": a.serverURL() != "", "name": a.deviceName(),
 		"hasPassword": a.set.PasswordHash != "", "askWithPassword": a.set.AskWithPassword, "perms": a.set.Perms,
-		"autostart": a.set.Autostart, "view": a.set.View, "recents": a.set.Recents, "server": a.set.Server, "version": version,
+		"autostart": a.set.Autostart, "view": a.set.View,
+		"system": systemState(), "recents": a.set.Recents, "server": a.set.Server, "version": version,
 	}
 }
 
@@ -242,6 +247,10 @@ func (a *app) cleanup(s *session) {
 	}
 	if s.console != nil {
 		s.console.stop()
+	}
+	if s.doc != "" && s.kind != "print" {
+		os.Remove(s.doc)
+		s.doc = ""
 	}
 }
 
@@ -318,7 +327,7 @@ func (a *app) onConnect(l *link, m message, checking *bool) {
 		reply("busy")
 		return
 	}
-	s := &session{link: l, peerID: l.peerID, name: clip(m.str("name"), 60), mode: m.str("mode"), perms: a.set.Perms}
+	s := &session{link: l, peerID: l.peerID, version: clip(m.str("version"), 20), name: clip(m.str("name"), 60), mode: m.str("mode"), perms: a.set.Perms}
 	if !modes[s.mode] {
 		s.mode = "control"
 	}
@@ -395,7 +404,7 @@ func (a *app) accept(s *session) {
 		s.timer.Stop()
 	}
 	askWin := s.win
-	h := &session{kind: "host", link: s.link, peerID: s.peerID, name: s.name, mode: s.mode, perms: s.perms, accepted: true, byPerson: s.byPerson}
+	h := &session{kind: "host", link: s.link, peerID: s.peerID, name: s.name, version: s.version, mode: s.mode, perms: s.perms, accepted: true, byPerson: s.byPerson}
 	s.accepted = true
 	a.incoming = h
 	if askWin != nil {
@@ -404,7 +413,11 @@ func (a *app) accept(s *session) {
 	title := "الجهاز " + s.peerID + " متصل بك"
 	// Always visible while someone is connected; closing it ends the session.
 	a.open(h, windowOptions{File: "host.html", Title: title, Width: 370, Height: 600, Corner: true, OnTop: true, OnClosed: func() { h.link.Close("ended") }})
-	h.link.Send(message{"type": "status", "status": "accepted", "name": a.deviceName(), "perms": h.perms})
+	h.link.Send(message{"type": "status", "status": "accepted", "name": a.deviceName(), "perms": h.perms, "version": version})
+	if h.mode == "control" {
+		a.input.moves, a.input.clicks, a.input.keyed, a.input.ignored = 0, 0, 0, 0
+		go a.watchCursor(h)
+	}
 	a.refresh()
 }
 
@@ -464,7 +477,7 @@ func (a *app) connectTo(peerID, mode, token string) string {
 
 func (a *app) dial(s *session, password string) {
 	send := func() {
-		m := message{"type": "connect", "name": a.deviceName(), "mode": s.mode}
+		m := message{"type": "connect", "name": a.deviceName(), "mode": s.mode, "version": version}
 		if password != "" {
 			m["password"] = password
 		}
@@ -486,9 +499,11 @@ func (a *app) dial(s *session, password string) {
 	l.onMessage = func(m message) {
 		if m.str("type") == "status" && m.str("status") == "accepted" {
 			s.accepted = true
-			list := []recent{{s.peerID, clip(m.str("name"), 60)}}
+			list := []recent{{ID: s.peerID, Name: clip(m.str("name"), 60)}}
 			for _, r := range a.set.Recents {
-				if r.ID != s.peerID && len(list) < 12 {
+				if r.ID == s.peerID {
+					list[0].Label = r.Label
+				} else if len(list) < 12 {
 					list = append(list, r)
 				}
 			}
@@ -583,6 +598,36 @@ func init() {
 			}
 			return nil, openFolder(a.filesDir())
 		}},
+		"main:rename": {"main", func(a *app, s *session, x args) (any, error) {
+			for i := range a.set.Recents {
+				if a.set.Recents[i].ID == x.str(0) {
+					a.set.Recents[i].Label = clip(strings.TrimSpace(x.str(1)), 60)
+				}
+			}
+			a.set.save()
+			a.refresh()
+			return nil, nil
+		}},
+		"main:install": {"main", func(a *app, s *session, x args) (any, error) {
+			if err := installSelf(); err != nil {
+				log.Print("install: ", err)
+				return "تعذّر التثبيت: " + err.Error(), nil
+			}
+			a.set.Autostart = true
+			a.set.save()
+			a.refresh()
+			if !isInstalled() {
+				if err := startInstalled(); err != nil { // it takes over from this copy
+					return "تم التثبيت. افتح البرنامج من أيقونته على سطح المكتب.", nil
+				}
+			}
+			return "", nil
+		}},
+		"main:admin": {"main", func(a *app, s *session, x args) (any, error) { go runElevated("-replace"); return nil, nil }},
+		"main:printer": {"main", func(a *app, s *session, x args) (any, error) {
+			go askPrinter(printJob(filepath.Dir(a.set.file)))
+			return nil, nil
+		}},
 		"main:forget": {"main", func(a *app, s *session, x args) (any, error) {
 			list := []recent{}
 			for _, r := range a.set.Recents {
@@ -648,7 +693,7 @@ func init() {
 		}},
 
 		"ask:info": {"ask", func(a *app, s *session, x args) (any, error) {
-			return map[string]any{"peerId": s.peerID, "name": s.name, "mode": s.mode, "perms": s.perms, "seconds": int(askTimeout.Seconds())}, nil
+			return map[string]any{"peerId": s.peerID, "name": s.name, "mode": s.mode, "perms": s.perms, "seconds": int(askTimeout.Seconds()), "elevated": elevated()}, nil
 		}},
 		"ask:answer": {"ask", func(a *app, s *session, x args) (any, error) {
 			if a.incoming != s {
@@ -668,7 +713,7 @@ func init() {
 
 		"session:info": {"host view", func(a *app, s *session, x args) (any, error) {
 			ice := append(append([]any{}, stunServers...), a.ice...)
-			return map[string]any{"peerId": s.peerID, "name": s.name, "perms": s.perms, "ice": ice, "mode": s.mode, "hasToken": s.grant != "", "byPerson": s.byPerson}, nil
+			return map[string]any{"peerId": s.peerID, "name": s.name, "perms": s.perms, "ice": ice, "mode": s.mode, "hasToken": s.grant != "", "byPerson": s.byPerson, "peerVersion": s.version, "version": version}, nil
 		}},
 		"session:signal": {"host view", func(a *app, s *session, x args) (any, error) {
 			var m message
@@ -721,7 +766,10 @@ func init() {
 			s.win.EvalWithGesture("window.startCapture()")
 			return nil, nil
 		}},
-		"host:log": {"host", func(a *app, s *session, x args) (any, error) { log.Print(clip(x.str(0), 500)); return nil, nil }},
+		"session:log": {"host view", func(a *app, s *session, x args) (any, error) {
+			log.Print(s.kind, ": ", clip(x.str(0), 500))
+			return nil, nil
+		}},
 		"host:perms": {"host", func(a *app, s *session, x args) (any, error) {
 			var p perms
 			x.get(0, &p)
@@ -792,6 +840,12 @@ func init() {
 			}
 			return nil, nil
 		}},
+		"file:print": {"host view", func(a *app, s *session, x args) (any, error) {
+			if s.files == nil {
+				return nil, errNotAllowed
+			}
+			return nil, a.openPrint(s.files.finished(x.str(0)))
+		}},
 		"file:folder": {"host view", func(a *app, s *session, x args) (any, error) { return nil, openFolder(a.filesDir()) }},
 
 		// Switching roles: the controlling side hands over a one-time token, the
@@ -819,6 +873,31 @@ func init() {
 			time.AfterFunc(600*time.Millisecond, func() { a.post(func() { a.connectTo(s.peerID, "control", t) }) })
 			return nil, nil
 		}},
+	}
+}
+
+// watchCursor tells the other side which shape the pointer has here, and
+// whether its first moves, clicks and keys arrived.
+func (a *app) watchCursor(h *session) {
+	last, told := "", [4]int{}
+	for range time.Tick(60 * time.Millisecond) {
+		now := a.input.backend.cursor()
+		done := make(chan bool)
+		a.post(func() {
+			live := a.incoming == h
+			if got := [4]int{min(a.input.moves, 1), min(a.input.clicks, 3), min(a.input.keyed, 1), min(a.input.ignored, 15)}; live && got != told {
+				told = got
+				h.push("arrived", map[string]any{"moves": a.input.moves, "clicks": a.input.clicks, "keys": a.input.keyed, "ignored": a.input.ignored, "refused": a.input.backend.refused(), "admin": elevated()})
+			}
+			if live && now != last {
+				h.push("cursor", now)
+			}
+			done <- live
+		})
+		if !<-done {
+			return
+		}
+		last = now
 	}
 }
 

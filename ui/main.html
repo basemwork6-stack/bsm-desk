@@ -17,6 +17,7 @@
 <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
 <symbol id="i-prev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
 <symbol id="i-next" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol>
+<symbol id="i-pen" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"/></symbol>
 <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
 <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 6h6l2 2h10v11H3z"/></symbol>
 </defs></svg>
@@ -28,11 +29,12 @@
   <div class="two">
     <section class="panel"><h2>هذا الجهاز <span class="ready"><i></i><span id="ready">جاهز</span></span></h2>
       <div class="numbox"><span class="flag"><svg><use href="#i-screen"/></svg></span><span class="bigid num" id="myid">…</span><button class="ico" id="copy" title="نسخ الرقم" aria-label="نسخ الرقم"><svg><use href="#i-copy"/></svg></button></div>
+      <p class="pwline">اسم الجهاز: <strong id="myname" dir="auto"></strong> <button class="link" id="goname">تعديل</button></p>
       <p class="mute">أعطِ هذا الرقم لمن تريد أن يتصل بك. لن يدخل أحد قبل أن توافق.</p>
       <p class="pwline"><span id="pwshort"></span> <button class="link" id="gopw">تعيين كلمة مرور</button></p>
     </section>
     <form class="panel" id="dial"><h2>الجهاز الآخر</h2>
-      <div class="numbox"><span class="flag red"><svg><use href="#i-out"/></svg></span><input id="peer" class="bigid" inputmode="numeric" autocomplete="off" placeholder="000 000 000" aria-label="رقم الجهاز الآخر" maxlength="13"><button type="button" class="ico" id="paste" title="لصق الرقم" aria-label="لصق الرقم"><svg><use href="#i-paste"/></svg></button><button class="primary" id="go">اتصل</button></div>
+      <div class="numbox"><span class="flag other"><svg><use href="#i-out"/></svg></span><input id="peer" class="bigid" inputmode="numeric" autocomplete="off" placeholder="000 000 000" aria-label="رقم الجهاز الآخر" maxlength="13"><button type="button" class="ico" id="paste" title="لصق الرقم" aria-label="لصق الرقم"><svg><use href="#i-paste"/></svg></button><button class="primary" id="go">اتصل</button></div>
       <p class="err" id="dialerr" role="alert"></p>
       <div class="tabs" role="radiogroup" aria-label="نوع الاتصال">
         <button type="button" role="radio" data-mode="control" aria-checked="true"><svg><use href="#i-screen"/></svg>تحكم</button>
@@ -42,6 +44,7 @@
       <p class="mute" id="modehint"></p>
       <label class="check" id="voicerow" hidden><input type="checkbox" id="voiceonly"><span>صوت فقط من دون كاميرا</span></label></form>
   </div>
+  <div class="panel inbox" id="installbox" hidden><svg><use href="#i-screen"/></svg><div class="grow"><strong>تثبيت البرنامج على هذا الجهاز</strong><p class="mute" id="installtext">يضع أيقونة على سطح المكتب وقائمة ابدأ، ويشغّل البرنامج مع بدء ويندوز. لا يحتاج إلى صلاحيات المدير.</p></div><button class="primary" id="install">تثبيت</button></div>
   <div class="lower"><div class="lowbar"><div class="tabs" role="tablist"><button role="tab" data-low="recent" aria-selected="true">الجلسات الحديثة</button><button role="tab" data-low="guests" aria-selected="false">أذونات الزوار</button></div><span class="grow"></span>
     <div class="styles" id="styles" role="radiogroup" aria-label="طريقة العرض"><button class="ico" role="radio" data-view="grid" title="شبكة" aria-label="شبكة"><svg><use href="#i-grid"/></svg></button><button class="ico" role="radio" data-view="list" title="قائمة" aria-label="قائمة"><svg><use href="#i-list"/></svg></button><button class="ico" role="radio" data-view="strip" title="شريط" aria-label="شريط"><svg><use href="#i-strip"/></svg></button></div>
     <button class="ico" id="fold" aria-expanded="true" title="طي القائمة" aria-label="طي القائمة"><svg><use href="#i-down"/></svg></button></div>
@@ -61,6 +64,11 @@
     <label class="check"><input type="checkbox" id="askpw"><span>اطلب موافقتي حتى عند إدخال كلمة المرور الصحيحة</span></label></div></form>
   <div class="card"><h2>عام</h2><div class="form"><label for="name">اسم هذا الجهاز</label><input id="name" maxlength="60">
     <label class="check"><input type="checkbox" id="autostart"><span>تشغيل البرنامج مع بدء ويندوز</span></label><div class="row"><button type="button" id="logs">فتح مجلد سجل الأعطال</button></div></div></div>
+  <div class="card" id="syscard" hidden><h2>الطباعة وصلاحيات المدير</h2><div class="form">
+    <p class="mute">طابعة «BSM Desk» تظهر في كل البرامج. ما تطبعه عليها أثناء الاتصال ينتقل إلى الجهاز الآخر، وتُفتح هناك نافذة الطباعة. إضافتها تحتاج إلى موافقة ويندوز مرة واحدة.</p>
+    <div class="row"><button type="button" id="printer">إضافة الطابعة</button><span class="mute" id="printerstate"></span></div>
+    <p class="mute">يمنع ويندوز التحكم بالنوافذ التي تعمل بصلاحيات المدير، إلا إذا كان BSM Desk يعمل بها أيضًا.</p>
+    <div class="row"><button type="button" id="admin">إعادة التشغيل كمسؤول</button><span class="mute" id="adminstate"></span></div></div></div>
   <form class="card" id="serverform"><h2>خادم الأرقام</h2><div class="form"><p class="mute">للأجهزة البعيدة فقط. الأجهزة على الشبكة نفسها تتصل من دونه. اتركه فارغًا لاستخدام خادم البرنامج.</p>
     <label for="server">عنوان الخادم</label><div class="row"><input class="num" id="server" autocomplete="off" spellcheck="false" placeholder="wss://"><button>حفظ</button></div><p class="err" id="servererr" role="alert"></p></div></form>
 </section>
