@@ -2,19 +2,81 @@
 // Capturing a screen: used by the host window, and by the small window that
 // each further screen gets.
 const QUALITY = {
-  smooth: { hint: 'motion', rate: 2.5e6, scale: 1.5, fps: 30 },
-  balanced: { hint: 'motion', rate: 8e6, scale: 1, fps: 30 },
-  sharp: { hint: 'detail', rate: 16e6, scale: 1, fps: 30 },
+  smooth: { rate: 2.5e6, scale: 1.5 },
+  balanced: { rate: 8e6, scale: 1 },
+  sharp: { rate: 16e6, scale: 1 },
 };
+const RATES = [5, 8, 11, 15, 20, 30]; // pictures a second
 
-async function tuneSender(sender, quality, active = true) {
-  const q = QUALITY[quality];
-  if (sender.track) sender.track.contentHint = q.hint;
-  const p = sender.getParameters();
-  if (!p.encodings?.length) return;
-  Object.assign(p.encodings[0], { active, maxBitrate: q.rate, maxFramerate: q.fps, scaleResolutionDownBy: q.scale });
-  p.degradationPreference = quality === 'smooth' ? 'maintain-framerate' : 'maintain-resolution';
-  await sender.setParameters(p);
+// The first of these that both computers have. AV1 needs a fraction of the
+// data of the others for text and windows, which decides on a mobile network.
+function preferCodecs(transceiver) {
+  const all = RTCRtpSender.getCapabilities('video').codecs;
+  const order = ['video/AV1', 'video/VP9', 'video/VP8'];
+  const rank = (c) => (order.indexOf(c.mimeType) + order.length + 1) % (order.length + 1);
+  transceiver.setCodecPreferences([...all].sort((a, b) => rank(a) - rank(b)));
+}
+
+// Sends a screen as fast as the network takes it. Too many pictures for a slow
+// network wait in line, and everything is then seen seconds late; so the
+// number of pictures follows how long they wait before they leave.
+class ScreenSender {
+  constructor(pc, transceiver) {
+    this.pc = pc;
+    this.sender = transceiver.sender;
+    this.quality = 'balanced';
+    this.active = true;
+    this.step = 3;
+    this.calm = 0;
+    this.ticks = 0;
+    preferCodecs(transceiver);
+    this.timer = setInterval(() => { if (pc.connectionState === 'closed') clearInterval(this.timer); else this.watch().catch(() => {}); }, 1000);
+  }
+
+  async tune() {
+    const q = QUALITY[this.quality];
+    // 'detail' keeps letters sharp and lowers the number of pictures instead
+    if (this.sender.track) this.sender.track.contentHint = 'detail';
+    const p = this.sender.getParameters();
+    if (!p.encodings?.length) return;
+    Object.assign(p.encodings[0], { active: this.active, maxBitrate: q.rate, maxFramerate: RATES[this.step], scaleResolutionDownBy: q.scale });
+    if (this.codec) p.encodings[0].codec = this.codec;
+    p.degradationPreference = 'maintain-resolution';
+    await this.sender.setParameters(p);
+  }
+
+  async watch() {
+    const all = await this.pc.getStats();
+    let out;
+    let pair;
+    for (const r of (await this.sender.getStats()).values()) if (r.type === 'outbound-rtp') out = r;
+    for (const r of all.values()) if (r.type === 'candidate-pair' && r.nominated) pair = r;
+    if (!out || !pair) return;
+    const was = this.was || out;
+    this.was = out;
+    const packets = out.packetsSent - was.packetsSent;
+    const frames = out.framesEncoded - was.framesEncoded;
+    const wait = packets > 0 ? ((out.totalPacketSendDelay - was.totalPacketSendDelay) / packets) * 1000 : 0;
+    const work = frames > 0 ? ((out.totalEncodeTime - was.totalEncodeTime) / frames) * 1000 : 0;
+    const codec = all.get(out.codecId)?.mimeType || '';
+    let step = this.step;
+    if (this.ticks < 4) { /* the first picture always waits */ }
+    else if (wait > 500) step -= 2;
+    else if (wait > 150 || work * RATES[step] > 800) step--;
+    // Faster again only when it was busy and nothing waited for a while
+    if (step < this.step) this.calm = 0;
+    else if (wait < 100 && work * RATES[step] < 500 && frames > RATES[step] * 0.6 && ++this.calm >= (wait < 20 ? 1 : 3)) { step++; this.calm = 0; }
+    step = Math.min(RATES.length - 1, Math.max(0, step));
+    // A computer too weak for this codec gets the lightest one
+    this.slow = work > 120 ? (this.slow || 0) + 1 : 0;
+    const light = this.slow >= 4 && !this.codec && codec !== 'video/VP8' && this.sender.getParameters().codecs?.find((c) => c.mimeType === 'video/VP8');
+    if (light) { this.codec = light; desk.call('session:log', `screen: ${codec} takes ${Math.round(work)} ms a picture, using VP8`); }
+    if (step !== this.step || light) { this.step = step; await this.tune(); }
+    if (this.ticks++ % 20 === 5 || light) {
+      const kind = (id) => all.get(id)?.candidateType;
+      desk.call('session:log', `screen: ${codec} ${out.frameWidth}x${out.frameHeight} ${frames}/${RATES[this.step]} fps, ${Math.round(((out.bytesSent - was.bytesSent) * 8) / 1000)} of ${Math.round((pair.availableOutgoingBitrate || 0) / 1000)} kbit/s, waits ${Math.round(wait)} ms, encodes ${Math.round(work)} ms, round trip ${Math.round((pair.currentRoundTripTime || 0) * 1000)} ms, ${kind(pair.localCandidateId)}-${kind(pair.remoteCandidateId)}, ${out.encoderImplementation || ''} ${out.qualityLimitationReason}`);
+    }
+  }
 }
 
 // Needs a user gesture, which the program provides after its own approval step

@@ -175,3 +175,5 @@ func (x *xInput) cursor() string {
 	return string(b)
 }
 func (x *xInput) key(c [2]uint16, down bool) { xdo("key"+updown(down), strconv.Itoa(int(c[1])+8)) }
+
+func setupWeb() int { return 1 }

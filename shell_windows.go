@@ -17,7 +17,6 @@ import (
 	"unsafe"
 
 	"github.com/wailsapp/go-webview2/pkg/edge"
-	"github.com/wailsapp/go-webview2/webviewloader"
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 )
@@ -124,7 +123,7 @@ func u16(s string) *uint16 { p, _ := windows.UTF16PtrFromString(s); return p }
 
 func fatal(err error) {
 	log.Print(err)
-	pMessageBox.Call(0, uintptr(unsafe.Pointer(u16(err.Error()))), uintptr(unsafe.Pointer(u16("BSM Desk"))), 0x10)
+	pMessageBox.Call(0, uintptr(unsafe.Pointer(u16(err.Error()))), uintptr(unsafe.Pointer(u16("BSM Desk"))), 0x180010)
 	os.Exit(1)
 }
 
@@ -386,6 +385,7 @@ func (w *nativeWindow) startWeb(hwnd uintptr) (*edge.Chromium, bool) {
 			}
 			c := edge.NewChromium()
 			w.web = c
+			c.BrowserPath = browserPath
 			c.DataPath = webFolder(webDir, elevated(), int(folder))
 			c.AdditionalBrowserArgs = browserArgs
 			if o.Source != "" {
@@ -420,7 +420,14 @@ func (w *nativeWindow) startWeb(hwnd uintptr) (*edge.Chromium, bool) {
 		}
 	}
 	if o.File == "main.html" {
-		fatal(fmt.Errorf("تعذّر تشغيل WebView2، وهو مكوّن من مايكروسوفت يعرض نوافذ البرنامج.\n\nأعد تشغيل الجهاز، ثم افتح البرنامج من جديد. إن تكرر ذلك، فأعد تثبيت WebView2 من موقع مايكروسوفت.\n\n(%s: %v)", version, last))
+		detail := fmt.Sprintf("%s: %v", version, last)
+		if offerWeb(detail) {
+			if self, err := os.Executable(); err == nil && exec.Command(self, append(os.Args[1:], "-replace")...).Start() == nil {
+				os.Exit(0)
+			}
+		}
+		log.Print(detail)
+		os.Exit(1)
 	}
 	return w.web, false
 }
@@ -657,19 +664,6 @@ func registerClass(name string, proc uintptr) {
 	if r, _, err := pRegisterClassEx.Call(uintptr(unsafe.Pointer(&wc))); r == 0 {
 		fatal(fmt.Errorf("window class: %w", err))
 	}
-}
-
-func needWebView() {
-	v, err := webviewloader.GetAvailableCoreWebView2BrowserVersionString("")
-	if err == nil && v != "" {
-		log.Print("webview2 ", v)
-		return
-	}
-	text := "يحتاج البرنامج إلى مكوّن مجاني من مايكروسوفت اسمه WebView2، وهو غير موجود على هذا الجهاز.\n\nهل تريد فتح صفحة تنزيله؟ بعد تثبيته افتح البرنامج من جديد."
-	if r, _, _ := pMessageBox.Call(0, uintptr(unsafe.Pointer(u16(text))), uintptr(unsafe.Pointer(u16("BSM Desk"))), 0x34); r == 6 {
-		windows.ShellExecute(0, u16("open"), u16("https://go.microsoft.com/fwlink/p/?LinkId=2124703"), nil, nil, 1)
-	}
-	os.Exit(1)
 }
 
 func trayTitle(dir string) string { return "BSMDesk " + dir }

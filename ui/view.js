@@ -81,7 +81,8 @@ function start() {
   peer = new Peer(info);
   overlay('تمت الموافقة', 'يجري فتح الشاشة…');
   setupCall(peer);
-  peer.pc.ontrack = ({ track, transceiver }) => { if (transceiver === peer.pc.getTransceivers()[0]) { mainPicture = new MediaStream([track]); video.srcObject = mainPicture; }
+  peer.pc.ontrack = ({ track, transceiver }) => { if (transceiver === peer.pc.getTransceivers()[0]) { transceiver.receiver.jitterBufferTarget = 0; // shown as soon as it arrives
+    mainPicture = new MediaStream([track]); video.srcObject = mainPicture; }
     if (transceiver === peer.pc.getTransceivers()[3]) $('noise').srcObject = new MediaStream([track]); };
   peer.pc.onconnectionstatechange = () => {
     const s = peer.pc.connectionState;
@@ -197,7 +198,7 @@ async function onScreen(m) {
     earlyIce = [];
     const pc = scr = new RTCPeerConnection({ iceServers: info.ice });
     pc.onicecandidate = ({ candidate }) => { if (candidate && scr === pc) send({ k: 'scr', m: { type: 'ice', c: candidate.toJSON() } }); };
-    pc.ontrack = ({ track }) => { if (scr === pc) video.srcObject = new MediaStream([track]); };
+    pc.ontrack = ({ track, receiver }) => { receiver.jitterBufferTarget = 0; if (scr === pc) video.srcObject = new MediaStream([track]); };
     await pc.setRemoteDescription(m.d);
     for (const c of earlyIce.splice(0)) await pc.addIceCandidate(c).catch(() => {});
     await pc.setLocalDescription();

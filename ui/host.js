@@ -1,6 +1,7 @@
 'use strict';
 let peer;
 let sender;
+let out; // the screen on its way
 let perms;
 let quality = 'balanced';
 let restarts = 0;
@@ -10,7 +11,7 @@ let shape = '';
 let away = false; // the visitor looks at another screen, so this one isn't sent
 let base = 0;
 let screens = { n: 1, list: [] };
-const tune = () => tuneSender(sender, quality, !away);
+const tune = () => { out.quality = quality; out.active = !away; return out.tune(); };
 
 let captured;
 let withSound = false;
@@ -71,7 +72,9 @@ function showPerms() {
   $('who').title = info.peerId;
   showPerms();
   peer = new Peer(info);
-  sender = peer.pc.addTransceiver('video', { direction: 'sendonly' }).sender;
+  const first = peer.pc.addTransceiver('video', { direction: 'sendonly' });
+  sender = first.sender;
+  out = new ScreenSender(peer.pc, first);
   peer.pc.addTransceiver('audio', { direction: 'sendrecv' });
   peer.pc.addTransceiver('video', { direction: 'sendrecv' });
   peer.pc.addTransceiver('audio', { direction: 'sendonly' });

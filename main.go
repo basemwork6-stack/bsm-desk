@@ -19,7 +19,11 @@ func main() {
 	replace := flag.Bool("replace", false, "take over from the running copy")
 	remove := flag.Bool("uninstall", false, "remove the installed program")
 	printer := flag.String("add-printer", "", "add the BSM Desk printer that writes into this file")
+	webview := flag.Bool("setup-webview", false, "install Microsoft's WebView2")
 	flag.Parse()
+	if *webview {
+		os.Exit(setupWeb())
+	}
 	if *printer != "" {
 		printerSetup(*printer)
 		return
