@@ -94,6 +94,30 @@ function rename(r, li) {
   input.select();
 }
 
+const sessionsText = (n) => n === 0 ? 'بلا حد' : n === 1 ? 'جلسة واحدة' : n === 2 ? 'جلستان' : n <= 10 ? `${n} جلسات` : `${n} جلسة`;
+
+function renderLicense(l) {
+  $('licstate').textContent = l.max === 0 ? 'هذه نسخة بلا حد لعدد الجلسات.' : `المسموح في الوقت نفسه: ${sessionsText(l.max)}.`;
+  $('licform').hidden = l.owner;
+  $('issuecard').hidden = !l.owner;
+  $('issued').replaceChildren(...(l.issued || []).map((x) => {
+    const li = document.createElement('li');
+    const text = document.createElement('span');
+    text.className = 'grow';
+    text.textContent = `${x.name || 'عميل'}، ${sessionsText(x.sessions)}، ${x.date}، `;
+    const num = document.createElement('bdi');
+    num.className = 'num';
+    num.textContent = pretty(x.id);
+    text.append(num);
+    const copy = document.createElement('button');
+    copy.type = 'button';
+    copy.textContent = 'نسخ الرمز';
+    copy.addEventListener('click', () => { desk.call('main:copy', x.code); copy.textContent = 'تم النسخ'; });
+    li.append(text, copy);
+    return li;
+  }));
+}
+
 function render(s) {
   const first = !st;
   st = s;
@@ -122,6 +146,8 @@ function render(s) {
   $('askpw').checked = s.askWithPassword;
   for (const c of document.querySelectorAll('[data-perm]')) c.checked = s.perms[c.dataset.perm];
   $('autostart').checked = s.autostart;
+  $('keepawake').checked = s.keepAwake;
+  renderLicense(s.license);
   $('version').textContent = `v${s.version}`;
   if (first) { $('server').value = s.server; $('name').value = s.name; }
 }
@@ -185,6 +211,30 @@ $('logs').addEventListener('click', () => desk.call('main:logs'));
 $('pwclear').addEventListener('click', () => desk.call('main:password', ''));
 $('askpw').addEventListener('change', () => desk.call('main:set', { askWithPassword: $('askpw').checked }));
 $('autostart').addEventListener('change', () => desk.call('main:set', { autostart: $('autostart').checked }));
+$('keepawake').addEventListener('change', () => desk.call('main:set', { keepAwake: $('keepawake').checked }));
+$('sendmail').addEventListener('click', () => desk.call('main:mail'));
+$('copymail').addEventListener('click', async () => {
+  await desk.call('main:copy', $('mail').textContent);
+  $('copymail').textContent = 'تم النسخ';
+  setTimeout(() => { $('copymail').textContent = 'نسخ البريد'; }, 1500);
+});
+$('licform').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  $('licerr').textContent = await desk.call('main:license', $('liccode').value);
+  if (!$('licerr').textContent) $('liccode').value = '';
+});
+$('custopen').addEventListener('change', () => { $('custcount').disabled = $('custopen').checked; });
+$('custid').addEventListener('input', () => { $('custid').value = pretty(digits($('custid').value)); });
+$('issueform').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  $('issuedone').textContent = '';
+  const r = await desk.call('main:issue', $('custname').value, digits($('custid').value), $('custopen').checked ? 0 : Number($('custcount').value) || -1);
+  $('issueerr').textContent = r.problem;
+  if (r.problem) return;
+  await desk.call('main:copy', r.code);
+  $('issuedone').textContent = 'تم النسخ. أرسل الرمز إلى العميل.';
+  $('custname').value = $('custid').value = '';
+});
 $('name').addEventListener('change', () => desk.call('main:set', { name: $('name').value }));
 for (const c of document.querySelectorAll('[data-perm]')) {
   c.addEventListener('change', () => desk.call('main:set', { perms: Object.fromEntries([...document.querySelectorAll('[data-perm]')].map((x) => [x.dataset.perm, x.checked])) }));

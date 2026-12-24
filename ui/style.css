@@ -36,6 +36,7 @@ button.ico:hover:not(:disabled) { background:var(--soft); }
 main { flex:1; overflow:auto; padding:20px 24px; }
 .main footer { display:flex; justify-content:center; position:relative; padding:5px 24px; background:var(--card); border-top:1px solid var(--line); }
 .main footer #version { position:absolute; left:24px; }
+.main footer #credit { position:absolute; right:24px; }
 .status,.ready { font-size:13px; font-weight:400; color:var(--bad); }
 .status.on,.ready.on { color:var(--ok); }
 .ready i { display:inline-block; width:8px; height:8px; border-radius:50%; background:currentColor; margin-inline:8px 4px; }
@@ -157,3 +158,6 @@ body.commands .screen { display:none; }
 #paper iframe { width:100%; height:100%; border:0; display:block; }
 #paper img { max-width:100%; display:block; margin:auto; }
 @media print { .print .bar { display:none; } .print,#paper { display:block; overflow:visible; height:auto; } }
+#issued { list-style:none; margin:0; padding:0; display:grid; gap:8px; }
+#issued li { display:flex; gap:10px; align-items:center; border-top:1px solid var(--line); padding-top:8px; }
+#custcount { max-width:120px; }

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"cmp"
+	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"log"
@@ -17,9 +19,11 @@ import (
 )
 
 const (
-	version    = "2.4.0"
+	version    = "2.5.0"
 	askTimeout = 60 * time.Second
 	maxClip    = 60000
+
+	supportMail = "bsmsoft8@gmail.com"
 )
 
 // defaultServer is set at build time: -ldflags "-X main.defaultServer=wss://..."
@@ -67,6 +71,7 @@ type session struct {
 	clipOn   bool
 	files    *receiver
 	console  *console
+	focused  time.Time
 	doc      string // the document this window prints or sends to print
 }
 
@@ -80,6 +85,7 @@ type app struct {
 	jobs      chan func()
 	set       *settings
 	keys      *keyPair
+	ownerKey  ed25519.PrivateKey
 	id        string
 	hub       *hub
 	lan       *lanTransport
@@ -111,6 +117,7 @@ func newApp(dataDir, downloads string) (*app, error) {
 	if a.id, err = deriveID(a.keys.pub); err != nil {
 		return nil, err
 	}
+	a.loadOwnerKey()
 	if a.web, err = startWeb(a); err != nil {
 		return nil, err
 	}
@@ -198,12 +205,14 @@ func (a *app) state() map[string]any {
 	return map[string]any{
 		"id": a.id, "online": a.online, "configured": a.serverURL() != "", "name": a.deviceName(),
 		"hasPassword": a.set.PasswordHash != "", "askWithPassword": a.set.AskWithPassword, "perms": a.set.Perms,
-		"autostart": a.set.Autostart, "view": a.set.View,
+		"autostart": a.set.Autostart, "view": a.set.View, "keepAwake": a.set.KeepAwake,
 		"system": systemState(), "recents": a.set.Recents, "server": a.set.Server, "version": version,
+		"license": a.licenseState(),
 	}
 }
 
 func (a *app) refresh() {
+	a.updateAwake()
 	if a.main != nil {
 		a.main.push("state", a.state())
 	}
@@ -415,7 +424,7 @@ func (a *app) accept(s *session) {
 	title := "الجهاز " + s.peerID + " متصل بك"
 	// Always visible while someone is connected; closing it ends the session.
 	a.open(h, windowOptions{File: "host.html", Title: title, Width: 370, Height: 600, Corner: true, OnTop: true, OnClosed: func() { h.link.Close("ended") }})
-	h.link.Send(message{"type": "status", "status": "accepted", "name": a.deviceName(), "perms": h.perms, "version": version})
+	h.link.Send(message{"type": "status", "status": "accepted", "name": a.deviceName(), "perms": h.perms, "version": version, "macs": adapters()})
 	if h.mode == "control" {
 		a.input.moves, a.input.clicks, a.input.keyed, a.input.ignored = 0, 0, 0, 0
 		go a.watchCursor(h)
@@ -464,9 +473,18 @@ func (a *app) connectTo(peerID, mode, token string) string {
 			return ""
 		}
 	}
-	s := &session{kind: "view", peerID: peerID, mode: mode, grant: token}
+	if a.full(peerID) {
+		return limitText(a.maxSessions())
+	}
+	s := &session{kind: "view", peerID: peerID, mode: mode, grant: token, focused: time.Now()}
 	a.views[s] = true
-	o := windowOptions{File: "view.html", Title: peerID + " – BSM Desk", Width: 1180, Height: 760}
+	title := peerID
+	for _, r := range a.set.Recents { // to tell several open devices apart
+		if name := cmp.Or(r.Label, r.Name); r.ID == peerID && name != "" {
+			title = name + " " + peerID
+		}
+	}
+	o := windowOptions{File: "view.html", Title: title + " – BSM Desk", Width: 1180, Height: 760}
 	if mode == "commands" {
 		o.Width, o.Height = 900, 620
 	} else if mode != "control" {
@@ -500,6 +518,10 @@ func (a *app) dial(s *session, password string) {
 		}
 		return
 	}
+	if a.full(s.peerID) {
+		s.push("signal", message{"type": "closed", "reason": "limit"})
+		return
+	}
 	l := a.hub.Dial(s.peerID)
 	s.link = l
 	l.onReady = send
@@ -507,6 +529,13 @@ func (a *app) dial(s *session, password string) {
 		if m.str("type") == "status" && m.str("status") == "accepted" {
 			s.accepted = true
 			list := []recent{{ID: s.peerID, Name: clip(m.str("name"), 60)}}
+			if macs, ok := m["macs"].([]any); ok {
+				for _, v := range macs {
+					if t, _ := v.(string); magicPacket(t) != nil && len(list[0].MACs) < 4 {
+						list[0].MACs = append(list[0].MACs, t)
+					}
+				}
+			}
 			for _, r := range a.set.Recents {
 				if r.ID == s.peerID {
 					list[0].Label = r.Label
@@ -593,6 +622,23 @@ func init() {
 			}
 			return a.connectTo(x.str(0), mode, ""), nil
 		}},
+		"main:license": {"main", func(a *app, s *session, x args) (any, error) {
+			code := strings.Join(strings.Fields(x.str(0)), "")
+			if _, problem := readLicense(code, a.id); problem != "" {
+				return problem, nil
+			}
+			a.set.License = code
+			a.set.save()
+			a.refresh()
+			return "", nil
+		}},
+		"main:issue": {"main", func(a *app, s *session, x args) (any, error) {
+			var n int
+			x.get(2, &n)
+			code, problem := a.issue(x.str(0), x.str(1), n)
+			return map[string]string{"code": code, "problem": problem}, nil
+		}},
+		"main:mail": {"main", func(a *app, s *session, x args) (any, error) { return nil, openMail(supportMail) }},
 		"main:logs": {"main", func(a *app, s *session, x args) (any, error) { return nil, openFolder(filepath.Dir(a.set.file)) }},
 		"main:copy": {"main", func(a *app, s *session, x args) (any, error) { a.clips.write(x.str(0)); return nil, nil }},
 		"main:paste": {"main", func(a *app, s *session, x args) (any, error) {
@@ -666,6 +712,7 @@ func init() {
 				AskWithPassword *bool
 				Perms           *perms
 				Autostart       *bool
+				KeepAwake       *bool
 				View            *string
 			}
 			x.get(0, &p)
@@ -677,6 +724,9 @@ func init() {
 			}
 			if p.Perms != nil {
 				a.set.Perms = *p.Perms
+			}
+			if p.KeepAwake != nil {
+				a.set.KeepAwake = *p.KeepAwake
 			}
 			if p.View != nil {
 				a.set.View = clip(*p.View, 10)
@@ -720,7 +770,7 @@ func init() {
 
 		"session:info": {"host view", func(a *app, s *session, x args) (any, error) {
 			ice := append(append([]any{}, stunServers...), a.ice...)
-			return map[string]any{"peerId": s.peerID, "name": s.name, "perms": s.perms, "ice": ice, "mode": s.mode, "hasToken": s.grant != "", "byPerson": s.byPerson, "peerVersion": s.version, "version": version}, nil
+			return map[string]any{"peerId": s.peerID, "name": s.name, "perms": s.perms, "ice": ice, "mode": s.mode, "hasToken": s.grant != "", "byPerson": s.byPerson, "peerVersion": s.version, "version": version, "canWake": s.kind == "view" && len(a.macsOf(s.peerID)) > 0}, nil
 		}},
 		"session:signal": {"host view", func(a *app, s *session, x args) (any, error) {
 			var m message
@@ -730,8 +780,10 @@ func init() {
 			}
 			return nil, nil
 		}},
-		"session:dial": {"view", func(a *app, s *session, x args) (any, error) { a.dial(s, x.str(0)); return nil, nil }},
-		"session:end":  {"host view", func(a *app, s *session, x args) (any, error) { s.win.Close(); return nil, nil }},
+		"session:dial":  {"view", func(a *app, s *session, x args) (any, error) { a.dial(s, x.str(0)); return nil, nil }},
+		"session:end":   {"host view", func(a *app, s *session, x args) (any, error) { s.win.Close(); return nil, nil }},
+		"session:focus": {"view", func(a *app, s *session, x args) (any, error) { s.focused = time.Now(); return nil, nil }},
+		"session:wake":  {"view", func(a *app, s *session, x args) (any, error) { go wake(a.macsOf(s.peerID)); return nil, nil }},
 		"session:hangup": {"view", func(a *app, s *session, x args) (any, error) {
 			if s.link != nil {
 				s.link.Close("ended")

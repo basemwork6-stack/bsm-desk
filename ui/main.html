@@ -32,6 +32,7 @@
       <p class="pwline">اسم الجهاز: <strong id="myname" dir="auto"></strong> <button class="link" id="goname">تعديل</button></p>
       <p class="mute">أعطِ هذا الرقم لمن تريد أن يتصل بك. لن يدخل أحد قبل أن توافق.</p>
       <p class="pwline"><span id="pwshort"></span> <button class="link" id="gopw">تعيين كلمة مرور</button></p>
+      <label class="check"><input type="checkbox" id="keepawake"><span>إبقاء هذا الجهاز متاحًا ومنعه من السكون</span></label>
     </section>
     <form class="panel" id="dial"><h2>الجهاز الآخر</h2>
       <div class="numbox"><span class="flag other"><svg><use href="#i-out"/></svg></span><input id="peer" class="bigid" inputmode="numeric" autocomplete="off" placeholder="000 000 000" aria-label="رقم الجهاز الآخر" maxlength="13"><button type="button" class="ico" id="paste" title="لصق الرقم" aria-label="لصق الرقم"><svg><use href="#i-paste"/></svg></button><button class="primary" id="go">اتصل</button></div>
@@ -70,9 +71,18 @@
     <div class="row"><button type="button" id="printer">إضافة الطابعة</button><span class="mute" id="printerstate"></span></div>
     <p class="mute">يمنع ويندوز التحكم بالنوافذ التي تعمل بصلاحيات المدير، إلا إذا كان BSM Desk يعمل بها أيضًا.</p>
     <div class="row"><button type="button" id="admin">إعادة التشغيل كمسؤول</button><span class="mute" id="adminstate"></span></div></div></div>
+  <div class="card" id="issuecard" hidden><h2>إصدار تراخيص العملاء</h2><form class="form" id="issueform"><p class="mute">تظهر هذه الخانة على جهازك أنت فقط. كل ترخيص يعمل على جهاز واحد.</p>
+    <label for="custname">اسم العميل</label><input id="custname" maxlength="60" dir="auto">
+    <label for="custid">رقم جهاز العميل</label><input id="custid" class="num" inputmode="numeric" autocomplete="off" maxlength="13" placeholder="000 000 000">
+    <label for="custcount">عدد الجلسات في الوقت نفسه</label><div class="row"><input id="custcount" type="number" min="1" max="1000" value="3"><label class="check"><input type="checkbox" id="custopen"><span>بلا حد</span></label></div>
+    <div class="row"><button class="primary">إصدار الترخيص ونسخه</button><span class="mute" id="issuedone" role="status"></span></div><p class="err" id="issueerr" role="alert"></p>
+    <ul id="issued"></ul></form></div>
+  <form class="card" id="licform"><h2>الترخيص</h2><div class="form"><p id="licstate"></p>
+    <label for="liccode">رمز الترخيص</label><div class="row"><input id="liccode" class="num" autocomplete="off" spellcheck="false" placeholder="BSM1-"><button>تفعيل</button></div><p class="err" id="licerr" role="alert"></p></div></form>
+  <div class="card"><h2>حول البرنامج</h2><div class="form"><p>المبرمج: <strong>باسم الحمادي</strong></p><p>فريق الدعم: <strong class="num" id="mail">bsmsoft8@gmail.com</strong></p><div class="row"><button type="button" id="sendmail">مراسلة الدعم</button><button type="button" id="copymail">نسخ البريد</button></div></div></div>
   <form class="card" id="serverform"><h2>خادم الأرقام</h2><div class="form"><p class="mute">للأجهزة البعيدة فقط. الأجهزة على الشبكة نفسها تتصل من دونه. اتركه فارغًا لاستخدام خادم البرنامج.</p>
     <label for="server">عنوان الخادم</label><div class="row"><input class="num" id="server" autocomplete="off" spellcheck="false" placeholder="wss://"><button>حفظ</button></div><p class="err" id="servererr" role="alert"></p></div></form>
 </section>
 </main>
-<footer><span class="status" id="status" role="status"></span><span class="mute num" id="version"></span></footer>
+<footer><span class="status" id="status" role="status"></span><span class="mute num" id="version"></span><span class="mute" id="credit">المبرمج: باسم الحمادي</span></footer>
 <script src="bridge.js"></script><script src="main.js"></script></body></html>

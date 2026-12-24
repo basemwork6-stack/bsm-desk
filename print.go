@@ -92,7 +92,8 @@ func (a *app) sendPrint(path string) {
 		to = a.incoming
 	}
 	for s := range a.views {
-		if to == nil && s.accepted && s.win != nil {
+		// With several devices open, the one last looked at
+		if s.accepted && s.win != nil && (to == nil || to.kind == "view" && s.focused.After(to.focused)) {
 			to = s
 		}
 	}

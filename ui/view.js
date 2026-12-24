@@ -4,6 +4,9 @@ let info;
 let perms = { control: false };
 let ended = false;
 let older = '';
+window.addEventListener('focus', () => desk.call('session:focus'));
+let wakeUntil = 0;
+let wakePw;
 let clicked = false;
 let told = false;
 let lost;
@@ -31,6 +34,7 @@ const STATUS = {
   locked: ['محاولات خاطئة كثيرة', 'أوقف الجهاز الآخر الدخول بكلمة المرور لخمس دقائق.'],
 };
 const CLOSED = {
+  limit: ['بلغت عدد الجلسات المسموح', 'أغلق جلسة مفتوحة مع جهاز آخر، أو فعّل ترخيصًا أكبر من الإعدادات.'],
   offline: ['تعذّر الوصول إلى الجهاز', 'تأكد من الرقم، ومن أن البرنامج مفتوح على الجهاز الآخر ومتصل بالإنترنت أو بالشبكة نفسها.'],
   denied: STATUS.denied,
   network: ['تعذّر الاتصال المباشر بين الجهازين', 'إحدى الشبكتين تمنع الاتصال المباشر. جرّب شبكة أخرى لأحد الجهازين.'],
@@ -39,6 +43,7 @@ const CLOSED = {
 const intro = () => overlay(`الاتصال بالجهاز ${info.peerId.replace(/(\d{3})(?=\d)/g, '$1 ')}`, 'اضغط «اتصال» ليظهر طلبك على الجهاز الآخر، أو أدخل كلمة مروره إن كنت تعرفها.', { pw: true, go: 'اتصال' });
 
 function dial(pw) {
+  wakePw = pw;
   mode = 'dial';
   ended = false;
   overlay('جارٍ الاتصال…', 'يجري البحث عن الجهاز برقمه.');
@@ -46,8 +51,13 @@ function dial(pw) {
 }
 
 function finish(reason) {
+  if (reason === 'offline' && Date.now() < wakeUntil) { // it is still starting up
+    setTimeout(() => { if (Date.now() < wakeUntil) desk.call('session:dial', wakePw); else finish('offline'); }, 2000);
+    return;
+  }
   if (ended) return;
   ended = true;
+  wakeUntil = 0;
   clearTimeout(lost);
   if (document.fullscreenElement) document.exitFullscreen();
   $('bar').hidden = true;
@@ -56,6 +66,7 @@ function finish(reason) {
   peer?.pc.close();
   const [t, d] = CLOSED[reason] || ['انتهى الاتصال', ''];
   mode = 'again';
+  if (reason === 'offline' && info.canWake) { mode = 'wake'; overlay(t, 'قد يكون الجهاز في وضع السكون. يمكن إيقاظه إذا كان على شبكتك نفسها وكان كرت الشبكة فيه يسمح بذلك.', { go: 'إيقاظ الجهاز والاتصال' }); return; }
   overlay(t, d, { go: 'اتصال من جديد' });
 }
 
@@ -115,6 +126,14 @@ desk.on('signal', (m) => {
 
 $('box').addEventListener('submit', (e) => {
   e.preventDefault();
+  if (mode === 'wake') {
+    ended = false;
+    wakeUntil = Date.now() + 75000;
+    overlay('جارٍ إيقاظ الجهاز…', 'قد يستغرق ذلك نحو دقيقة. سيبدأ الاتصال فور استيقاظه.');
+    desk.call('session:wake');
+    desk.call('session:dial', wakePw);
+    return;
+  }
   if (mode === 'again') { if (peer) location.reload(); else { mode = 'dial'; intro(); } return; }
   dial($('pw').value);
   $('pw').value = '';

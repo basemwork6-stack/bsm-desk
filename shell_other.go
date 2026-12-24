@@ -97,6 +97,8 @@ func trayTitle(string) string         { return "" }
 func askPrinter(string) error         { return nil }
 func systemState() map[string]any     { return map[string]any{} }
 func setAutostart(bool) error         { return nil }
+func openMail(string) error           { return nil }
+func stayAwake(system, screen bool)   {}
 func openFolder(string) error         { return nil }
 
 type xInput struct{ w, h float64 }

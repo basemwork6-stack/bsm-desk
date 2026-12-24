@@ -15,9 +15,10 @@ type perms struct {
 }
 
 type recent struct {
-	ID    string `json:"id"`
-	Name  string `json:"name"`
-	Label string `json:"label,omitempty"` // the name given to it here
+	ID    string   `json:"id"`
+	Name  string   `json:"name"`
+	Label string   `json:"label,omitempty"` // the name given to it here
+	MACs  []string `json:"macs,omitempty"`  // to wake it on this network
 }
 
 type settings struct {
@@ -27,10 +28,14 @@ type settings struct {
 	AskWithPassword bool     `json:"askWithPassword"`
 	Perms           perms    `json:"perms"`
 	Autostart       bool     `json:"autostart"`
+	KeepAwake       bool     `json:"keepAwake"`
 	Recents         []recent `json:"recents"`
 	Server          string   `json:"server"`
 	View            string   `json:"view"` // how recent sessions are shown
 	Key             string   `json:"key"`
+	License         string   `json:"license,omitempty"`
+	OwnerKey        string   `json:"ownerKey,omitempty"` // sealed; only on the developer's computer
+	Issued          []issued `json:"issued,omitempty"`   // licences made here
 	TrayHintShown   bool     `json:"trayHintShown"`
 }
 

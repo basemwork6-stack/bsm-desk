@@ -16,6 +16,15 @@
 - طابعة «BSM Desk» (من الإعدادات) تستخدم طابعة PDF المدمجة في ويندوز، وترسل ما يُطبع عليها إلى الجهاز الآخر.
 - النسخة الأحدث تغلق النسخة الأقدم عند تشغيلها.
 
+## عدة أجهزة والتراخيص
+- يمكن فتح عدة أجهزة في الوقت نفسه، لكل جهاز نافذة. من دون ترخيص: جلسة واحدة.
+- الترخيص رمز موقّع لرقم جهاز واحد، ويحدد عدد الجلسات المفتوحة معًا أو يجعلها بلا حد. يعمل من دون خادم، ولا يمكن إلغاؤه بعد إصداره.
+- يصدر المبرمج التراخيص من الإعدادات على الجهاز الذي فيه ملف `BSM-Desk-license.key` (في التنزيلات عند أول تشغيل). هذا الملف سري ولا يوضع في المستودع.
+
+## وضع السكون
+- خيار «إبقاء هذا الجهاز متاحًا» يمنع السكون التلقائي ما دام البرنامج يعمل.
+- الجهاز النائم يمكن إيقاظه من الشبكة نفسها إذا كان كرت الشبكة يسمح، بعد اتصال ناجح واحد سابق.
+
 ## حدود معروفة
 - لا يوجد خادم ترحيل، لذلك قد لا يتم الاتصال عبر بعض الشبكات المقيّدة.
 - تُعرض الشاشة الرئيسية فقط، ولا يمكن التحكم بنوافذ صلاحيات المدير وشاشة القفل.
@@ -26,4 +35,4 @@
 Go is the only requirement: `./build.sh` writes `dist/BSM-Desk.exe`. Set `SERVER=wss://.../` to use another numbers server.
 A folder named `BSM-Desk-data` beside the exe keeps that copy's settings and number separate.
 Numbers server: `cd worker && npx wrangler deploy`.
-Tests: `go test .`, and `test/e2e.js` runs two copies on virtual Linux screens.
+Tests: `go test .`, and `test/e2e.js` runs copies on virtual Linux screens (PART=1, 2 or 3; part 3 needs a build with a test key: `-ldflags "-X main.licensePub=..."` and OWNER_KEY).

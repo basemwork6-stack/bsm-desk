@@ -578,10 +578,16 @@ func runShell(dir string, hidden, replace bool) {
 	if len(mutexName) > 200 {
 		mutexName = mutexName[:200]
 	}
-	if _, err := windows.CreateMutex(nil, false, u16(mutexName)); errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
+	for try := 0; ; try++ {
+		h, err := windows.CreateMutex(nil, false, u16(mutexName))
+		if !errors.Is(err, windows.ERROR_ALREADY_EXISTS) || try == 3 {
+			break // held until the program ends
+		}
+		windows.CloseHandle(h)
 		if !replaceRunning(trayTitle(dir), replace) {
 			return
 		}
+		replace = false // two copies started together don't keep replacing each other
 	}
 	openLog(dir)
 	needWebView()
@@ -668,6 +674,41 @@ func systemState() map[string]any {
 }
 
 func askPrinter(file string) error { return runElevated(`-add-printer "` + file + `"`) }
+
+func openMail(to string) error {
+	return windows.ShellExecute(0, u16("open"), u16("mailto:"+to), nil, nil, 1)
+}
+
+// The state belongs to the thread that asks for it, so one thread does it all.
+var awake = sync.OnceValue(func() chan uintptr {
+	c := make(chan uintptr, 16)
+	go func() {
+		runtime.LockOSThread()
+		last := uintptr(0)
+		for flags := range c {
+			if flags != last {
+				last = flags
+				r, _, _ := kernel32.NewProc("SetThreadExecutionState").Call(flags)
+				log.Printf("stay awake %#x: %v", flags, r != 0)
+			}
+		}
+	}()
+	return c
+})
+
+func stayAwake(system, screen bool) {
+	flags := uintptr(0x80000000) // ES_CONTINUOUS
+	if system {
+		flags |= 1
+	}
+	if screen {
+		flags |= 2
+	}
+	select {
+	case awake() <- flags:
+	default:
+	}
+}
 
 func openFolder(dir string) error { return exec.Command("explorer.exe", dir).Start() }
 

@@ -25,7 +25,7 @@ const until = async (what, fn, ms = 15000) => {
 };
 const step = (t) => console.log(`ok  ${t}`);
 
-async function machine(name, display) {
+async function machine(name, display, owner) {
   procs.push(spawn('Xvfb', [display, '-screen', '0', '1280x800x24'], { stdio: 'ignore' }));
   await sleep(600);
   const shape = path.join(root, `${name}-cursor`);
@@ -40,6 +40,7 @@ async function machine(name, display) {
   const dir = path.join(root, `${name}-data`);
   fs.mkdirSync(dir);
   fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ name, server: SERVER, perms: { control: true, clipboard: true, files: true } }));
+  if (owner) { fs.mkdirSync(path.join(root, name), { recursive: true }); fs.copyFileSync(process.env.OWNER_KEY, path.join(root, name, 'BSM-Desk-license.key')); }
   const browser = await chromium.launch({
     headless: false, env, executablePath: process.env.CHROME,
     args: ['--no-sandbox', '--auto-select-desktop-capture-source=creen', '--lang=en-US', ...(process.env.REAL_SCREEN ? [] : ['--use-fake-device-for-media-stream']), '--autoplay-policy=no-user-gesture-required',
@@ -78,11 +79,74 @@ async function machine(name, display) {
   const main = await page('main.html');
   await main.waitForFunction(() => /\d/.test(document.getElementById('myid').textContent));
   if (SERVER) await main.waitForFunction(() => document.getElementById('status').textContent === 'متصل بالإنترنت');
-  return { name, shape, stuck, display, env, dir, main, page, id: (await main.textContent('#myid')).replace(/\s/g, ''), inbox: path.join(root, name, 'BSM Desk'), count: () => pages.size };
+  return { browser, child, name, shape, stuck, display, env, dir, main, page, id: (await main.textContent('#myid')).replace(/\s/g, ''), inbox: path.join(root, name, 'BSM Desk'), count: () => pages.size };
 }
 const sh = (m, cmd, ...a) => execFileSync(cmd, a, { env: m.env, input: m.input }).toString();
 
+// C is limited to one device, gets a licence made on A, and then controls A and B at once
+async function licences() {
+  const [A, B, C] = await Promise.all([machine('A', `:${D}`, true), machine('B', `:${D + 1}`), machine('C', `:${D + 2}`)]);
+  const open = async (to) => {
+    await C.main.fill('#peer', to.id);
+    await C.main.click('#go');
+  };
+  const join = async (to) => {
+    await open(to);
+    const v = await until('its window', async () => {
+      for (const p of C.browser.contexts()[0].pages()) if (p.file === 'view.html' && await p.evaluate((id) => info?.peerId === id, to.id).catch(() => false)) return p;
+    });
+    await v.waitForSelector('#go:visible');
+    await v.click('#go');
+    const q = await to.page('ask.html');
+    await q.waitForSelector('#yes:enabled');
+    await q.click('#yes');
+    await v.waitForFunction(() => document.getElementById('over').hidden && document.getElementById('video').videoWidth > 0);
+    return v;
+  };
+  const one = await join(B);
+  await open(A);
+  await C.main.waitForFunction(() => document.getElementById('dialerr').textContent.includes('جلسة واحدة'));
+  await C.main.screenshot({ path: `${shots}/limit.png` });
+  step('without a licence, one device at a time');
+
+  await A.main.click('[data-tab=prefs]');
+  await A.main.fill('#custname', 'عميل تجريبي');
+  await A.main.fill('#custid', C.id);
+  await A.main.fill('#custcount', '2');
+  await A.main.click('#issueform .primary');
+  await A.main.waitForFunction(() => document.getElementById('issuedone').textContent);
+  const code = JSON.parse(fs.readFileSync(path.join(A.dir, 'settings.json'))).issued[0].code;
+  await A.main.locator('#issuecard').scrollIntoViewIfNeeded();
+  await A.main.screenshot({ path: `${shots}/issue.png` });
+  assert.equal(await B.main.evaluate(() => document.getElementById('issuecard').hidden), true);
+  await B.main.evaluate((c) => { document.getElementById('liccode').value = c; document.getElementById('licform').requestSubmit(); }, code);
+  await B.main.waitForFunction(() => document.getElementById('licerr').textContent.includes('لجهاز آخر'));
+  await C.main.click('[data-tab=prefs]');
+  await C.main.fill('#liccode', code);
+  await C.main.click('#licform button');
+  await C.main.waitForFunction(() => document.getElementById('licstate').textContent.includes('جلستان'));
+  await C.main.locator('#licform').scrollIntoViewIfNeeded();
+  await C.main.screenshot({ path: `${shots}/licence.png` });
+  await C.main.click('[data-tab=home]');
+  step('a licence is made by the owner only, and works on its own device only');
+
+  const two = await join(A);
+  for (const [v, m, x] of [[one, B, 0.25], [two, A, 0.75], [one, B, 0.5]]) {
+    await v.evaluate((f) => peer.send({ k: 'm', x: f, y: 0.5 }), x);
+    await until('mouse', () => Math.abs(Number(sh(m, 'xdotool', 'getmouselocation').match(/x:(\d+)/)[1]) - 1280 * x) < 4, 5000);
+  }
+  await one.setInputFiles('#files', { name: 'b.txt', mimeType: 'text/plain', buffer: Buffer.from('b') });
+  await two.setInputFiles('#files', { name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('a') });
+  await until('files', () => fs.existsSync(path.join(B.inbox, 'b.txt')) && fs.existsSync(path.join(A.inbox, 'a.txt')) && !fs.existsSync(path.join(A.inbox, 'b.txt')));
+  step('two devices controlled at once, each with its own mouse and files');
+  await open({ id: '999999999' });
+  await C.main.waitForFunction(() => document.getElementById('dialerr').textContent.includes('ترخيصك'));
+  step('a third is refused');
+  console.log('ALL PASSED');
+}
+
 (async () => {
+  if (PART === '3') { await licences(); return; }
   const [A, B] = await Promise.all([machine('A', `:${D}`), machine('B', `:${D + 1}`)]);
   step(SERVER ? 'both online through the server' : 'both ready, no server at all');
   await A.main.screenshot({ path: `${shots}/main.png` });
@@ -366,6 +430,22 @@ const sh = (m, cmd, ...a) => execFileSync(cmd, a, { env: m.env, input: m.input }
   await v.click('#end');
   await gone(A); await gone(B);
   step('commands only after approval, stopped with the session');
+
+  // B goes away; A offers to wake it, and connects once it is back
+  await A.main.check('#keepawake');
+  await until('saved', () => JSON.parse(fs.readFileSync(path.join(A.dir, 'settings.json'))).keepAwake === true);
+  B.child.kill('SIGSTOP');
+  v = await call(A, B);
+  await v.waitForFunction(() => document.getElementById('go').textContent.includes('إيقاظ') && !document.getElementById('go').hidden, null, { timeout: 25000 });
+  await v.screenshot({ path: `${shots}/wake.png` });
+  await v.click('#go');
+  await sleep(1500);
+  B.child.kill('SIGCONT');
+  await accept(B);
+  await live(v);
+  await v.click('#end');
+  await gone(A); await gone(B);
+  step('a sleeping device is woken and connected');
 
   v = await call(A, { id: '999999999' });
   await title(v, 'تعذّر الوصول');

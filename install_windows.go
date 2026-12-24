@@ -158,7 +158,7 @@ func installSelf() error {
 		return err
 	}
 	defer k.Close()
-	for name, v := range map[string]string{"DisplayName": "BSM Desk", "DisplayVersion": version, "Publisher": "BSM", "DisplayIcon": dst, "InstallLocation": filepath.Dir(dst), "UninstallString": `"` + dst + `" -uninstall`} {
+	for name, v := range map[string]string{"DisplayName": "BSM Desk", "DisplayVersion": version, "Publisher": "باسم الحمادي", "Contact": supportMail, "HelpLink": "mailto:" + supportMail, "DisplayIcon": dst, "InstallLocation": filepath.Dir(dst), "UninstallString": `"` + dst + `" -uninstall`} {
 		if err := k.SetStringValue(name, v); err != nil {
 			return err
 		}
