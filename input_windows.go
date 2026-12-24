@@ -29,7 +29,12 @@ type keyInput struct {
 	_           [8]byte
 }
 
-type winInput struct{ target, before point }
+type winInput struct {
+	target, before point
+	on             screen
+}
+
+func (in *winInput) area(s screen) { in.on = s }
 
 func newInputBackend() inputBackend { return &winInput{} }
 
@@ -50,14 +55,17 @@ func sendMouse(flags uint32, dx, dy, data int32) {
 
 func (in *winInput) move(x, y float64) {
 	pGetCursorPos.Call(uintptr(unsafe.Pointer(&in.before)))
-	w, _, _ := pGetSystemMetrics.Call(0)
-	h, _, _ := pGetSystemMetrics.Call(1)
-	abs := func(v float64, size uintptr) int32 {
-		px := math.Round(v * float64(size-1))
-		return int32((px + 0.5) * 65536 / float64(size)) // the half pixel keeps the rounding exact
+	metric := func(i uintptr) int { r, _, _ := pGetSystemMetrics.Call(i); return int(int32(r)) }
+	on := in.on
+	if on.W == 0 || on.H == 0 {
+		on.X, on.Y, on.W, on.H = 0, 0, metric(0), metric(1)
 	}
-	in.target = point{int32(math.Round(x * float64(w-1))), int32(math.Round(y * float64(h-1)))}
-	sendMouse(0x8001, abs(x, w), abs(y, h), 0) // MOVE | ABSOLUTE on the main screen
+	in.target = point{int32(on.X) + int32(math.Round(x*float64(on.W-1))), int32(on.Y) + int32(math.Round(y*float64(on.H-1)))}
+	// Windows wants the place within all screens together, in 65536 parts
+	abs := func(px int32, from, size int) int32 {
+		return int32((float64(int(px)-from) + 0.5) * 65536 / float64(size)) // the half pixel keeps the rounding exact
+	}
+	sendMouse(0xc001, abs(in.target.X, metric(76), metric(78)), abs(in.target.Y, metric(77), metric(79)), 0) // MOVE | ABSOLUTE | VIRTUALDESK
 }
 
 func (*winInput) button(b int, down bool) {

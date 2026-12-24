@@ -16,6 +16,7 @@ type inputEvent struct {
 
 type inputBackend interface {
 	move(x, y float64) // 0..1 across the main screen
+	area(s screen)     // the screen that move is about; none means the main one
 	button(b int, down bool)
 	wheel(dx, dy int)
 	key(code [2]uint16, down bool)

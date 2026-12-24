@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"strings"
 	"sync"
 	"time"
 	"unsafe"
@@ -383,6 +384,10 @@ func (w *nativeWindow) run() {
 	if o.OnTop {
 		ex |= 0x8
 	}
+	if o.OffScreen { // no taskbar button and never active
+		x, y = -30000, -30000
+		ex |= 0x80 | 0x8000000
+	}
 	hwnd, _, err := pCreateWindowEx.Call(ex, uintptr(unsafe.Pointer(u16(classPage))), uintptr(unsafe.Pointer(u16(o.Title))), style, uintptr(x), uintptr(y), uintptr(width), uintptr(height), 0, 0, instance, 0)
 	if hwnd == 0 {
 		fatal(fmt.Errorf("window: %w", err))
@@ -393,7 +398,9 @@ func (w *nativeWindow) run() {
 	w.mu.Lock()
 	w.hwnd = hwnd
 	w.mu.Unlock()
-	if !o.Hidden {
+	if o.OffScreen {
+		pShowWindow.Call(hwnd, 4)
+	} else if !o.Hidden {
 		pShowWindow.Call(hwnd, 5)
 		pSetForegroundWindow.Call(hwnd)
 		if o.OnTop {
@@ -404,8 +411,14 @@ func (w *nativeWindow) run() {
 	c := edge.NewChromium()
 	w.web = c
 	c.DataPath = webData
+	if o.Source != "" {
+		c.DataPath += "-" + strings.ReplaceAll(o.Source, " ", "-")
+	}
 	c.SetErrorCallback(func(err error) { log.Print("webview: ", err) })
 	c.AdditionalBrowserArgs = browserArgs
+	if o.Source != "" {
+		c.AdditionalBrowserArgs = append([]string{"--auto-select-desktop-capture-source=" + o.Source}, browserArgs[1:]...)
+	}
 	c.SetPermission(edge.CoreWebView2PermissionKindMicrophone, edge.CoreWebView2PermissionStateAllow)
 	c.SetPermission(edge.CoreWebView2PermissionKindCamera, edge.CoreWebView2PermissionStateAllow)
 	c.MessageCallback = func(s string, _ *edge.ICoreWebView2, _ *edge.ICoreWebView2WebMessageReceivedEventArgs) {
@@ -447,7 +460,9 @@ func (w *nativeWindow) run() {
 		c.Resize()
 		c.Show()
 		c.Navigate(o.URL)
-		c.Focus()
+		if !o.OffScreen {
+			c.Focus()
+		}
 		w.ready = true
 		w.runQueue()
 		loop()

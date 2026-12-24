@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	version    = "2.6.0"
+	version    = "2.7.0"
 	askTimeout = 60 * time.Second
 	maxClip    = 60000
 
@@ -47,6 +47,8 @@ type windowOptions struct {
 	Corner        bool // bottom corner of the screen
 	OnTop, Fixed  bool
 	Hidden        bool
+	OffScreen     bool   // works without being seen
+	Source        string // which screen its browser captures
 	OnHide        func()
 	KeepOnClose   bool // closing only hides it
 	URL           string
@@ -74,6 +76,11 @@ type session struct {
 	files    *receiver
 	console  *console
 	rec      *os.File // the recording being written
+	parent   *session // of a further screen: the session it belongs to
+	other    *session // the further screen shown now
+	base     screen   // the screen this window captures
+	shown    screen   // the screen the visitor sees
+	visit    *visit   // its line in the history
 	locked   bool     // the visitor locked the input here
 	focused  time.Time
 	doc      string // the document this window prints or sends to print
@@ -216,6 +223,7 @@ func (a *app) state() map[string]any {
 		"autostart": a.set.Autostart, "view": a.set.View, "keepAwake": a.set.KeepAwake,
 		"system": systemState(), "recents": a.set.Recents, "server": a.set.Server, "version": version,
 		"license": a.licenseState(), "once": a.once,
+		"book": a.set.Book, "history": a.set.History,
 	}
 }
 
@@ -247,6 +255,7 @@ func (a *app) open(s *session, o windowOptions) {
 		a.post(func() {
 			a.tokens.Delete(s.token)
 			s.endRecord()
+			a.endVisit(s)
 			s.win = nil
 			a.cleanup(s)
 			if closed != nil {
@@ -439,7 +448,9 @@ func (a *app) accept(s *session) {
 	// Always visible while someone is connected; closing it ends the session.
 	a.open(h, windowOptions{File: "host.html", Title: title, Width: 370, Height: 600, Corner: true, OnTop: true, OnClosed: func() { h.link.Close("ended") }})
 	h.link.Send(message{"type": "status", "status": "accepted", "name": a.deviceName(), "perms": h.perms, "version": version, "macs": adapters()})
+	a.beginVisit(h, true)
 	if h.mode == "control" {
+		a.input.backend.area(screen{})
 		a.input.moves, a.input.clicks, a.input.keyed, a.input.ignored = 0, 0, 0, 0
 		go a.watchCursor(h)
 	}
@@ -455,6 +466,9 @@ func (a *app) endIncoming() {
 	if s.accepted {
 		a.setLock(s, false)
 		a.input.releaseAll()
+		a.closeScreen(s)
+		clearDrawing()
+		a.endVisit(s)
 	}
 	a.cleanup(s)
 	if s.win != nil {
@@ -509,6 +523,9 @@ func (a *app) connectTo(peerID, mode, token string) string {
 
 // nameOf is what a device is called here, or its number.
 func (a *app) nameOf(peerID string) string {
+	if c := a.inBook(peerID); c != nil && c.Name != "" {
+		return c.Name
+	}
 	for _, r := range a.set.Recents {
 		if r.ID == peerID {
 			return cmp.Or(r.Label, r.Name, peerID)
@@ -566,11 +583,13 @@ func (a *app) dial(s *session, password string) {
 			if t, ok := s.win.(*tab); ok {
 				t.Rename(a.nameOf(s.peerID))
 			}
+			a.beginVisit(s, false)
 		}
 		s.push("signal", m)
 	}
 	l.onClose = func(reason string) {
 		s.accepted = false
+		a.endVisit(s)
 		a.cleanup(s)
 		if reason == "switch" && s.win != nil {
 			s.win.Close()
@@ -658,6 +677,30 @@ func init() {
 			code, problem := a.issue(x.str(0), x.str(1), n)
 			return map[string]string{"code": code, "problem": problem}, nil
 		}},
+		"main:book": {"main", func(a *app, s *session, x args) (any, error) {
+			var c contact
+			x.get(0, &c)
+			return a.saveContact(c), nil
+		}},
+		"main:unbook": {"main", func(a *app, s *session, x args) (any, error) { a.removeContact(x.str(0)); return nil, nil }},
+		"main:clear-history": {"main", func(a *app, s *session, x args) (any, error) {
+			a.set.History = nil
+			a.set.save()
+			a.refresh()
+			return nil, nil
+		}},
+		"session:star": {"view", func(a *app, s *session, x args) (any, error) {
+			if a.inBook(s.peerID) != nil {
+				a.removeContact(s.peerID)
+				return false, nil
+			}
+			name := a.nameOf(s.peerID)
+			if name == s.peerID {
+				name = ""
+			}
+			a.saveContact(contact{ID: s.peerID, Name: name})
+			return true, nil
+		}},
 		"main:once": {"main", func(a *app, s *session, x args) (any, error) { a.once = newOnce(); a.refresh(); return nil, nil }},
 		"main:mail": {"main", func(a *app, s *session, x args) (any, error) { return nil, openMail(supportMail) }},
 		"main:logs": {"main", func(a *app, s *session, x args) (any, error) { return nil, openFolder(filepath.Dir(a.set.file)) }},
@@ -677,6 +720,9 @@ func init() {
 				if a.set.Recents[i].ID == x.str(0) {
 					a.set.Recents[i].Label = clip(strings.TrimSpace(x.str(1)), 60)
 				}
+			}
+			if c := a.inBook(x.str(0)); c != nil {
+				c.Name = clip(strings.TrimSpace(x.str(1)), 60)
 			}
 			a.set.save()
 			a.refresh()
@@ -791,7 +837,7 @@ func init() {
 
 		"session:info": {"host view", func(a *app, s *session, x args) (any, error) {
 			ice := append(append([]any{}, stunServers...), a.ice...)
-			return map[string]any{"peerId": s.peerID, "name": s.name, "perms": s.perms, "ice": ice, "mode": s.mode, "hasToken": s.grant != "", "byPerson": s.byPerson, "peerVersion": s.version, "version": version, "canWake": s.kind == "view" && len(a.macsOf(s.peerID)) > 0}, nil
+			return map[string]any{"peerId": s.peerID, "name": s.name, "perms": s.perms, "ice": ice, "mode": s.mode, "hasToken": s.grant != "", "byPerson": s.byPerson, "peerVersion": s.version, "version": version, "starred": a.inBook(s.peerID) != nil, "canWake": s.kind == "view" && len(a.macsOf(s.peerID)) > 0}, nil
 		}},
 		"session:signal": {"host view", func(a *app, s *session, x args) (any, error) {
 			var m message
@@ -903,6 +949,81 @@ func init() {
 			}
 			a.setLock(s, on)
 			return s.locked, nil
+		}},
+		// Which screen is being captured, as the browser names it
+		"capture:source": {"host screen", func(a *app, s *session, x args) (any, error) {
+			var w, h int
+			x.get(1, &w)
+			x.get(2, &h)
+			got := findScreen(screens(), x.str(0), w, h, s.base)
+			if s.kind == "host" {
+				s.base = got
+				a.watchScreen(s, got)
+			} else if s.parent.other == s {
+				if got.N != s.base.N && got.N != 0 {
+					log.Printf("asked for screen %d and got %d", s.base.N, got.N)
+				}
+				s.base, s.shown = got, got
+				a.watchScreen(s.parent, got)
+			}
+			return nil, nil
+		}},
+		"host:screen": {"host", func(a *app, s *session, x args) (any, error) {
+			var n int
+			x.get(0, &n)
+			if a.incoming != s || !s.accepted {
+				return nil, errNotAllowed
+			}
+			return nil, a.showScreen(s, n)
+		}},
+		"host:screen-signal": {"host", func(a *app, s *session, x args) (any, error) {
+			if s.other != nil {
+				var m any
+				x.get(0, &m)
+				s.other.push("signal", m)
+			}
+			return nil, nil
+		}},
+		"screen:info": {"screen", func(a *app, s *session, x args) (any, error) {
+			return map[string]any{"ice": append(append([]any{}, stunServers...), a.ice...)}, nil
+		}},
+		"screen:capture": {"screen", func(a *app, s *session, x args) (any, error) {
+			if s.parent.other != s || !s.parent.accepted {
+				return nil, errNotAllowed
+			}
+			s.win.EvalWithGesture("window.startCapture()")
+			return nil, nil
+		}},
+		"screen:signal": {"screen", func(a *app, s *session, x args) (any, error) {
+			if s.parent.other == s {
+				var m any
+				x.get(0, &m)
+				s.parent.push("screen-signal", m)
+			}
+			return nil, nil
+		}},
+		"screen:end": {"screen", func(a *app, s *session, x args) (any, error) {
+			log.Print("screen: ", clip(x.str(0), 300))
+			s.win.Close()
+			return nil, nil
+		}},
+		"host:draw": {"host", func(a *app, s *session, x args) (any, error) {
+			if a.incoming != s || !s.accepted || !s.perms.Control {
+				return nil, nil
+			}
+			var e struct {
+				Begin bool
+				Clear bool
+				X, Y  float64
+				Color int
+			}
+			x.get(0, &e)
+			if e.Clear {
+				clearDrawing()
+			} else {
+				drawLine(s.shown, e.Begin, limit(e.X, 0, 1), limit(e.Y, 0, 1), e.Color&0xffffff)
+			}
+			return nil, nil
 		}},
 		"host:restart": {"host", func(a *app, s *session, x args) (any, error) {
 			if a.incoming != s || !s.accepted || !s.perms.Restart {

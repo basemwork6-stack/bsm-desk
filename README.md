@@ -28,13 +28,19 @@
 - كلمة المرور لمرة واحدة تتغيّر بعد كل دخول وعند كل تشغيل للبرنامج.
 - التسجيل يُحفظ بصيغة webm في التنزيلات، مجلد BSM Desk، على الجهاز الذي يسجّل.
 
+## شريط الجلسة
+- أرقام الشاشات: كل شاشة إضافية تُلتقط بمتصفح صغير مستقل على الجهاز الآخر، وتصل مباشرة إلى من يتحكم.
+- الرسم يظهر على الشاشة الحقيقية للجهاز الآخر، ويختفي بعد 10 ثوانٍ من آخر خط. يحتاج إلى إذن التحكم.
+- النجمة تضيف الجهاز إلى دفتر العناوين. يُحفظ آخر 200 جلسة في السجل على الجهاز نفسه فقط.
+- لا يمكن إرسال Ctrl+Alt+Del.
+
 ## وضع السكون
 - خيار «إبقاء هذا الجهاز متاحًا» يمنع السكون التلقائي ما دام البرنامج يعمل.
 - الجهاز النائم يمكن إيقاظه من الشبكة نفسها إذا كان كرت الشبكة يسمح، بعد اتصال ناجح واحد سابق.
 
 ## حدود معروفة
 - لا يوجد خادم ترحيل، لذلك قد لا يتم الاتصال عبر بعض الشبكات المقيّدة.
-- تُعرض الشاشة الرئيسية فقط، ولا يمكن التحكم بنوافذ صلاحيات المدير وشاشة القفل.
+- لا يمكن التحكم بنوافذ صلاحيات المدير وشاشة القفل.
 - الملف غير موقّع، فقد يظهر تحذير SmartScreen.
 - يستخدم WebView2 الموجود في ويندوز 11 وأغلب أجهزة ويندوز 10.
 
@@ -42,4 +48,4 @@
 Go is the only requirement: `./build.sh` writes `dist/BSM-Desk.exe`. Set `SERVER=wss://.../` to use another numbers server.
 A folder named `BSM-Desk-data` beside the exe keeps that copy's settings and number separate.
 Numbers server: `cd worker && npx wrangler deploy`.
-Tests: `go test .`, and `test/e2e.js` runs copies on virtual Linux screens (PART=1 to 4; part 3 needs a build with a test key: `-ldflags "-X main.licensePub=..."` and OWNER_KEY).
+Tests: `go test .`, and `test/e2e.js` runs copies on virtual Linux screens (PART=1 to 5; part 3 needs a build with a test key: `-ldflags "-X main.licensePub=..."` and OWNER_KEY).

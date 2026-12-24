@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"strconv"
+	"strings"
 	"sync"
 )
 
@@ -114,7 +115,25 @@ func openMail(string) error         { return nil }
 func stayAwake(system, screen bool) {}
 func openFolder(string) error       { return nil }
 
-type xInput struct{ w, h float64 }
+type xInput struct {
+	w, h float64
+	on   screen
+}
+
+func (x *xInput) area(s screen) { x.on = s }
+
+// The tests treat the one virtual screen as two, side by side.
+func screens() []screen {
+	return []screen{{N: 1, ID: -1, W: 640, H: 800, Main: true}, {N: 2, ID: -2, X: 640, W: 640, H: 800}}
+}
+
+var drawn []string
+
+func drawLine(at screen, begin bool, x, y float64, color int) {
+	drawn = append(drawn, fmt.Sprintf("%d %v %.2f %.2f %06x", at.N, begin, x, y, color))
+	os.WriteFile(os.Getenv("BSM_CURSOR")+".drawn", []byte(strings.Join(drawn, "\n")), 0o600)
+}
+func clearDrawing() { drawn = nil; os.Remove(os.Getenv("BSM_CURSOR") + ".drawn") }
 
 func newInputBackend() inputBackend {
 	x := &xInput{}
@@ -125,7 +144,11 @@ func newInputBackend() inputBackend {
 
 func xdo(a ...string) { exec.Command("xdotool", a...).Run() }
 func (x *xInput) move(fx, fy float64) {
-	xdo("mousemove", strconv.Itoa(int(fx*(x.w-1)+.5)), strconv.Itoa(int(fy*(x.h-1)+.5)))
+	w := x.w
+	if x.on.N == 2 { // the first one stands for the whole screen, as most tests expect
+		w = 640
+	}
+	xdo("mousemove", strconv.Itoa(x.on.X+int(fx*(w-1)+.5)), strconv.Itoa(int(fy*(x.h-1)+.5)))
 }
 func updown(down bool) string {
 	if down {

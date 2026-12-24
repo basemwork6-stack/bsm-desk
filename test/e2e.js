@@ -92,9 +92,110 @@ async function machine(name, display, owner) {
   if (SERVER) await main.waitForFunction(() => document.getElementById('status').textContent === 'متصل بالإنترنت');
   return { tell, views: async () => (await views()).map(wrap), browser, child, name, shape, stuck, display, env, dir, main, page, id: (await main.textContent('#myid')).replace(/\s/g, ''), inbox: path.join(root, name, 'BSM Desk'), count: async () => pages.size + (await views()).length };
 }
+const prefs = async (m) => { await m.main.click('#mainmenu'); await m.main.click('[data-tab=prefs]'); };
+const choose = async (v, menu, item) => { await v.click(menu); await v.click(item); };
 const sh = (m, cmd, ...a) => execFileSync(cmd, a, { env: m.env, input: m.input }).toString();
 
 // C is limited to one device, gets a licence made on A, and then controls A and B at once
+// The session bar: screens, drawing, keys, rights, star; and the history and address book
+async function toolbar() {
+  const [A, B] = await Promise.all([machine('A', `:${D}`), machine('B', `:${D + 1}`)]);
+  await prefs(A);
+  await A.main.waitForSelector('#prefs:visible');
+  assert.equal(await A.main.getAttribute('#pagetab', 'aria-selected'), 'true');
+  await A.main.click('#newtab');
+  await A.main.fill('#peer', B.id);
+  await A.main.click('#go');
+  const v = await A.page('view.html');
+  await v.click('#go');
+  const q = await B.page('ask.html');
+  await q.waitForSelector('#yes:enabled');
+  await q.click('#yes');
+  const h = await B.page('host.html');
+  await v.waitForFunction(() => document.getElementById('over').hidden && document.getElementById('video').videoWidth > 0);
+  await v.waitForFunction(() => document.querySelectorAll('#screens button').length === 2);
+  await A.main.screenshot({ path: `${shots}/bar.png` });
+  const mouse = () => sh(B, 'xdotool', 'getmouselocation').match(/x:(\d+)/)[1] | 0;
+  const picture = () => v.evaluate(async () => { const a = video.getVideoPlaybackQuality().totalVideoFrames; await new Promise((r) => { setTimeout(r, 700); }); return video.getVideoPlaybackQuality().totalVideoFrames > a; });
+  await v.click('#screens button:nth-child(2)');
+  await v.waitForFunction(() => screens.n === 2 && scr?.connectionState === 'connected' && video.srcObject !== mainPicture && video.videoWidth > 0);
+  await v.evaluate(() => peer.send({ k: 'm', x: 0.5, y: 0.5 }));
+  await until('mouse on the second screen', () => Math.abs(mouse() - 960) < 4, 5000);
+  assert.equal(await picture(), true);
+  await until('first screen paused', async () => (await h.evaluate(() => sender.getParameters().encodings[0].active)) === false, 3000);
+  assert.equal(await B.count(), 3);
+  await v.click('#screens button:nth-child(1)');
+  await v.waitForFunction(() => screens.n === 1 && !scr && video.srcObject === mainPicture);
+  await until('its window closed', async () => await B.count() === 2);
+  await sleep(500);
+  assert.equal(await picture(), true);
+  step('second screen shown and controlled, and back');
+
+  await v.click('#draw');
+  const box = await A.main.locator('iframe.on').boundingBox();
+  const frame = await v.evaluate(() => { const r = video.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
+  const [cx, cy] = [box.x + frame[0], box.y + frame[1]];
+  const before = mouse();
+  await v.click('[data-ink="#22c55e"]');
+  await v.mouse.move(cx, cy); await v.mouse.down(); await v.mouse.move(cx + 60, cy + 30, { steps: 5 }); await v.mouse.up();
+  const lines = await until('drawing', () => { try { const t = fs.readFileSync(`${B.shape}.drawn`, 'utf8').split('\n'); return t.length >= 6 && t; } catch { return null; } });
+  assert.match(lines[0], /^1 true 0\.5\d? 0\.5\d? 22c55e$/);
+  assert.match(lines[5], /^1 false /);
+  assert.equal(mouse(), before);
+  await A.main.screenshot({ path: `${shots}/draw.png` });
+  await v.click('#wipe');
+  await until('wiped', () => !fs.existsSync(`${B.shape}.drawn`));
+  await v.click('#undraw');
+  step('drawing instead of clicking, wiped on request');
+
+  const log = path.join(root, 'keys.log');
+  procs.push(spawn('sh', ['-c', `exec xev -geometry 600x500+100+100 > ${log}`], { env: B.env }));
+  await sleep(900);
+  await v.evaluate(() => { peer.send({ k: 'm', x: 0.3, y: 0.4 }); peer.send({ k: 'b', b: 0, d: 1 }); peer.send({ k: 'b', b: 0, d: 0 }); });
+  await sleep(300);
+  await v.click('#keyboard');
+  await A.main.screenshot({ path: `${shots}/keyboard.png` });
+  await v.click('[data-keys="AltLeft ShiftLeft"]');
+  await until('keys', () => { const t = fs.readFileSync(log, 'utf8'); return t.includes('Alt_L') && /Shift_L/.test(t); }, 5000);
+  await v.click('#rights');
+  assert.equal(await v.locator('#rightslist .yes').count(), 4);
+  await A.main.screenshot({ path: `${shots}/rights.png` });
+  await v.click('#rights');
+  await v.click('#display');
+  await A.main.screenshot({ path: `${shots}/display.png` });
+  await v.click('#actual');
+  assert.deepEqual(await v.evaluate(() => { const r = video.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; }), await v.evaluate(() => [video.videoWidth, video.videoHeight]));
+  await v.evaluate(() => { const r = video.getBoundingClientRect(); document.getElementById('screen').dispatchEvent(new PointerEvent('pointermove', { clientX: r.x + r.width / 4, clientY: r.y + 20, bubbles: true })); });
+  await until('mouse at the real size', () => Math.abs(mouse() - 320) < 5, 4000);
+  step('keys, rights, real size');
+
+  await v.click('#star');
+  await until('in the book', () => JSON.parse(fs.readFileSync(path.join(A.dir, 'settings.json'))).book?.[0]?.id === B.id);
+  await v.click('#end');
+  await until('both free', async () => await A.count() === 1 && await B.count() === 1);
+  await A.main.click('[data-tab=book]');
+  await A.main.click('#contacts [title="تعديل"]');
+  await A.main.fill('#bookname', 'جهاز المكتب');
+  await A.main.fill('#booknote', 'الدور الثاني');
+  await A.main.click('#bookform .primary');
+  await A.main.waitForFunction(() => document.getElementById('contacts').textContent.includes('جهاز المكتب'));
+  await A.main.fill('#bookid', '12');
+  await A.main.click('#bookform .primary');
+  await A.main.waitForFunction(() => document.getElementById('bookerr').textContent);
+  await A.main.screenshot({ path: `${shots}/book.png` });
+  await A.main.click('[data-tab=history]');
+  assert.equal(await A.main.locator('#visits li').count(), 1);
+  await A.main.screenshot({ path: `${shots}/history.png` });
+  await B.main.click('[data-tab=history]');
+  await B.main.waitForFunction(() => document.getElementById('visits').textContent.includes('اتصل بك'));
+  await A.main.click('[data-tab=book]');
+  await A.main.click('#contacts [title="اتصال وتحكم"]');
+  await A.page('view.html');
+  assert.deepEqual(await A.main.locator('.win:not(.page) [role=tab]').allTextContents(), ['جهاز المكتب']);
+  step('address book and history');
+  console.log('ALL PASSED');
+}
+
 // What visitors may do: presets, the lock against changes, the one-time password, and each new permission at work
 async function visitors() {
   const [A, B] = await Promise.all([machine('A', `:${D}`), machine('B', `:${D + 1}`)]);
@@ -158,9 +259,9 @@ async function visitors() {
   const h = await B.page('host.html');
   assert.equal(await h.evaluate(() => askedSound), true);
   await v.waitForFunction(async () => [...(await peer.pc.getStats()).values()].some((r) => r.type === 'inbound-rtp' && r.kind === 'audio' && r.mid === peer.pc.getTransceivers()[3].mid && r.totalAudioEnergy > 0));
-  await v.click('#sound');
+  await choose(v, '#display', '#sound');
   assert.equal(await v.evaluate(() => document.getElementById('noise').muted), true);
-  await v.click('#sound');
+  await choose(v, '#display', '#sound');
   step('sound of the other device');
 
   await v.click('#rec');
@@ -250,7 +351,7 @@ async function licences() {
   await C.main.screenshot({ path: `${shots}/limit.png` });
   step('without a licence, one device at a time');
 
-  await A.main.click('[data-tab=prefs]');
+  await prefs(A);
   await A.main.fill('#custname', 'عميل تجريبي');
   await A.main.fill('#custid', C.id);
   await A.main.fill('#custcount', '2');
@@ -262,13 +363,13 @@ async function licences() {
   assert.equal(await B.main.evaluate(() => document.getElementById('issuecard').hidden), true);
   await B.main.evaluate((c) => { document.getElementById('liccode').value = c; document.getElementById('licform').requestSubmit(); }, code);
   await B.main.waitForFunction(() => document.getElementById('licerr').textContent.includes('لجهاز آخر'));
-  await C.main.click('[data-tab=prefs]');
+  await prefs(C);
   await C.main.fill('#liccode', code);
   await C.main.click('#licform button');
   await C.main.waitForFunction(() => document.getElementById('licstate').textContent.includes('جلستان'));
   await C.main.locator('#licform').scrollIntoViewIfNeeded();
   await C.main.screenshot({ path: `${shots}/licence.png` });
-  await C.main.click('[data-tab=home]');
+  await C.main.click('#hometab');
   step('a licence is made by the owner only, and works on its own device only');
 
   const two = await join(A);
@@ -277,19 +378,19 @@ async function licences() {
     await until('mouse', () => Math.abs(Number(sh(m, 'xdotool', 'getmouselocation').match(/x:(\d+)/)[1]) - 1280 * x) < 4, 5000);
   }
   // tabs: each shows its own device, news in the other one is marked, and typing goes to the one shown
-  const tabs = C.main.locator('.win [role=tab]');
+  const tabs = C.main.locator('.win:not(.page) [role=tab]');
   assert.deepEqual(await tabs.allTextContents(), ['B', 'A']);
   assert.equal(await tabs.nth(1).getAttribute('aria-selected'), 'true');
   const hostB = await B.page('host.html');
   await hostB.fill('#text', 'مرحبا');
   await hostB.press('#text', 'Enter');
-  await C.main.waitForSelector('.win:first-child .news, .win .news');
+  await C.main.waitForSelector('.win .news');
   await C.main.screenshot({ path: `${shots}/tabs.png` });
   await tabs.nth(0).click();
   assert.equal(await C.main.locator('.news').count(), 0);
   assert.equal(await one.evaluate(() => document.hasFocus()), true);
   assert.equal(await two.evaluate(() => document.hasFocus()), false);
-  await one.click('#full');
+  await choose(one, '#display', '#full');
   await C.main.waitForFunction(() => document.fullscreenElement?.tagName === 'IFRAME');
   await C.main.screenshot({ path: `${shots}/tab-full.png` });
   await C.main.evaluate(() => document.exitFullscreen());
@@ -303,7 +404,7 @@ async function licences() {
   await C.main.waitForFunction(() => document.getElementById('dialerr').textContent.includes('ترخيصك'));
   step('a third is refused');
   await tabs.nth(0).click();
-  await C.main.locator('.win .ico').nth(0).click();
+  await C.main.locator('.win:not(.page) .ico').nth(0).click();
   await until('one tab left', async () => (await C.views()).length === 1);
   await until('B is free', async () => await B.count() === 1);
   assert.equal(await tabs.nth(0).getAttribute('aria-selected'), 'true');
@@ -315,14 +416,15 @@ async function licences() {
 }
 
 (async () => {
+  if (PART === '5') { await toolbar(); return; }
   if (PART === '4') { await visitors(); return; }
   if (PART === '3') { await licences(); return; }
   const [A, B] = await Promise.all([machine('A', `:${D}`), machine('B', `:${D + 1}`)]);
   step(SERVER ? 'both online through the server' : 'both ready, no server at all');
   await A.main.screenshot({ path: `${shots}/main.png` });
-  await A.main.click('[data-tab=prefs]');
+  await prefs(A);
   await A.main.screenshot({ path: `${shots}/prefs.png` });
-  await A.main.click('[data-tab=home]');
+  await A.main.click('#hometab');
 
   const call = async (from, to, { pw, mode = 'control' } = {}) => {
     if (await from.main.isVisible('#hometab')) await from.main.click('#hometab');
@@ -468,7 +570,7 @@ async function licences() {
   }
   if (PART === '1') { console.log('ALL PASSED'); return; }
 
-  await B.main.click('[data-tab=prefs]');
+  await prefs(B);
   await B.main.fill('#pw', 'long-password');
   await B.main.click('#pwform button.primary');
   await B.main.waitForFunction(() => document.getElementById('pwstate').textContent.includes('مفعّلة'));

@@ -13,11 +13,13 @@ const HINTS = {
   commands: 'تكتب أوامر ويندوز وتُنفّذ على الجهاز الآخر بعد موافقة صاحبه.',
 };
 
+const PAGES = { prefs: 'الإعدادات', history: 'سجل الجلسات', book: 'دفتر العناوين' };
+let page = 'home';
 function tab(name) {
+  page = name;
+  for (const p of ['home', ...Object.keys(PAGES)]) $(p).hidden = p !== name;
+  if (PAGES[name]) { $('pagewin').hidden = false; $('pagewin').dataset.page = name; $('pagetab').textContent = PAGES[name]; }
   showWin(null);
-  for (const b of document.querySelectorAll('[data-tab]')) b.hidden = b.dataset.tab === name;
-  $('home').hidden = name !== 'home';
-  $('prefs').hidden = name !== 'prefs';
 }
 
 // ---- open devices, one tab each ----
@@ -27,8 +29,8 @@ function showWin(id) {
   current = wins.has(id) ? id : null;
   document.body.classList.toggle('session', current !== null);
   $('frames').hidden = wins.size === 0;
-  $('hometab').hidden = wins.size === 0;
-  $('hometab').setAttribute('aria-selected', current === null);
+  $('hometab').setAttribute('aria-selected', current === null && page === 'home');
+  $('pagetab').setAttribute('aria-selected', current === null && page !== 'home');
   for (const [key, w] of wins) {
     const on = key === current;
     w.frame.classList.toggle('on', on);
@@ -53,7 +55,7 @@ desk.on('tab-open', ({ id, url, title }) => {
   frame.title = title;
   frame.src = url;
   wins.set(id, { box, button, frame });
-  $('wins').append(box);
+  $('newtab').before(box);
   $('frames').append(frame);
   frame.addEventListener('load', () => { if (current === id) frame.contentWindow.focus(); });
   showWin(id);
@@ -72,6 +74,65 @@ desk.on('tab-close', (id) => {
   showWin(current === id ? next : current);
 });
 $('hometab').addEventListener('click', () => tab('home'));
+$('pagetab').addEventListener('click', () => tab($('pagewin').dataset.page));
+$('pageclose').addEventListener('click', () => { $('pagewin').hidden = true; if (page !== 'home') { const at = current; tab('home'); showWin(at); } });
+$('newtab').addEventListener('click', () => { tab('home'); $('peer').focus(); $('peer').select(); });
+const mainMenu = (on) => { $('mainpop').hidden = !on; $('mainmenu').setAttribute('aria-expanded', on); };
+$('mainmenu').addEventListener('click', () => mainMenu($('mainpop').hidden));
+$('mainpop').addEventListener('click', () => mainMenu(false));
+window.addEventListener('pointerdown', (e) => { if (!e.target.closest('.menu')) mainMenu(false); });
+window.addEventListener('blur', () => mainMenu(false));
+$('menuguests').addEventListener('click', () => { tab('home'); document.querySelector('[data-low=guests]').click(); $('guests').scrollIntoView({ block: 'nearest' }); });
+$('menufolder').addEventListener('click', () => desk.call('main:folder'));
+$('menumail').addEventListener('click', () => desk.call('main:mail'));
+
+// ---- history and address book ----
+const MODES = { control: 'تحكم', files: 'ملفات', video: 'مكالمة فيديو', voice: 'مكالمة صوتية', commands: 'أوامر' };
+const lasted = (s) => (s < 60 ? `${s} ث` : s < 3600 ? `${Math.floor(s / 60)} د` : `${Math.floor(s / 3600)} س ${Math.floor((s % 3600) / 60)} د`);
+async function openFrom(id, how) { tab('home'); setPeer(id); await connect(id, how); }
+function record(iconName, cls, title, id, below, ...acts) {
+  const li = document.createElement('li');
+  const i = icon(iconName);
+  i.classList.add(cls);
+  const what = document.createElement('div');
+  what.className = 'what';
+  const a = document.createElement('span');
+  a.dir = 'auto';
+  a.textContent = title;
+  const b = document.createElement('span');
+  b.className = 'mute';
+  const n = document.createElement('bdi');
+  n.className = 'num';
+  n.textContent = pretty(id);
+  b.append(n, below ? `، ${below}` : '');
+  what.append(a, b);
+  li.append(i, what, ...acts);
+  return li;
+}
+function renderRecords(s) {
+  const visits = s.history || [];
+  const book = s.book || [];
+  $('nohistory').hidden = visits.length > 0;
+  $('clearhistory').hidden = !visits.length;
+  $('visits').replaceChildren(...visits.map((v) => {
+    const when = new Date(v.start * 1000).toLocaleString('ar-u-nu-latn', { dateStyle: 'medium', timeStyle: 'short' });
+    return record(v.in ? 'in' : 'out', v.in ? 'in' : 'out', v.name === v.id ? 'جهاز' : v.name, v.id, `${v.in ? 'اتصل بك' : 'اتصلت به'}، ${MODES[v.mode] || ''}، ${when}${v.secs ? `، ${lasted(v.secs)}` : ''}`,
+      iconButton('screen', 'اتصال', () => openFrom(v.id, 'control')));
+  }));
+  $('nobook').hidden = book.length > 0;
+  $('contacts').replaceChildren(...book.map((c) => record('screen', 'out', c.name || 'جهاز', c.id, c.note,
+    iconButton('screen', 'اتصال وتحكم', () => openFrom(c.id, 'control')),
+    iconButton('file', 'ملفات', () => openFrom(c.id, 'files')),
+    iconButton('pen', 'تعديل', () => { $('bookid').value = pretty(c.id); $('bookname').value = c.name; $('booknote').value = c.note || ''; $('bookname').focus(); }),
+    iconButton('x', 'إزالة', () => desk.call('main:unbook', c.id)))));
+}
+$('clearhistory').addEventListener('click', () => desk.call('main:clear-history'));
+$('bookid').addEventListener('input', () => { $('bookid').value = pretty(digits($('bookid').value)); });
+$('bookform').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  $('bookerr').textContent = await desk.call('main:book', { id: digits($('bookid').value), name: $('bookname').value, note: $('booknote').value });
+  if (!$('bookerr').textContent) $('bookform').reset();
+});
 
 function icon(name) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -115,7 +176,7 @@ function tile(r) {
   const name = document.createElement('span');
   name.className = 'mute';
   name.dir = 'auto';
-  name.textContent = r.label || r.name || 'جهاز';
+  name.textContent = (st.book || []).find((c) => c.id === r.id)?.name || r.label || r.name || 'جهاز';
   text.append(num, name);
   go.append(icon('screen'), text);
   go.addEventListener('click', () => connect(r.id, 'control'));
@@ -238,6 +299,7 @@ function render(s) {
   $('autostart').checked = s.autostart;
   $('keepawake').checked = s.keepAwake;
   renderLicense(s.license);
+  renderRecords(s);
   $('version').textContent = `v${s.version}`;
   if (first) { $('server').value = s.server; $('name').value = s.name; }
 }

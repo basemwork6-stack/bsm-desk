@@ -7,32 +7,20 @@ let restarts = 0;
 let failed = '';
 let mode;
 let shape = '';
-const QUALITY = {
-  smooth: { hint: 'motion', rate: 2.5e6, scale: 1.5, fps: 30 },
-  balanced: { hint: 'motion', rate: 8e6, scale: 1, fps: 30 },
-  sharp: { hint: 'detail', rate: 16e6, scale: 1, fps: 30 },
-};
-
-async function tune() {
-  const q = QUALITY[quality];
-  if (sender.track) sender.track.contentHint = q.hint;
-  const p = sender.getParameters();
-  if (!p.encodings?.length) return;
-  Object.assign(p.encodings[0], { maxBitrate: q.rate, maxFramerate: q.fps, scaleResolutionDownBy: q.scale });
-  p.degradationPreference = quality === 'smooth' ? 'maintain-framerate' : 'maintain-resolution';
-  await sender.setParameters(p);
-}
+let away = false; // the visitor looks at another screen, so this one isn't sent
+let base = 0;
+let screens = { n: 1, list: [] };
+const tune = () => tuneSender(sender, quality, !away);
 
 let captured;
 let withSound = false;
 let noise = null; // what this computer plays, if the other side may hear it
 window.startCapture = async () => {
   try {
-    const stream = await navigator.mediaDevices.getDisplayMedia({ video: { displaySurface: 'monitor', frameRate: { ideal: 30, max: 30 } }, audio: withSound && { restrictOwnAudio: true, echoCancellation: false, noiseSuppression: false, autoGainControl: false }, systemAudio: withSound ? 'include' : 'exclude' });
-    [noise] = stream.getAudioTracks();
-    const [track] = stream.getVideoTracks();
+    const got = await grabScreen(withSound);
+    const { track } = got;
+    noise = got.noise;
     desk.call('session:log', `capture: ${track.label} ${JSON.stringify(track.getSettings())}`);
-    if ((track.getSettings().displaySurface || 'monitor') !== 'monitor') { track.stop(); noise?.stop(); throw new Error('not a screen'); }
     sender.track?.stop();
     await sender.replaceTrack(track);
     if (noise) { noise.contentHint = 'music'; await peer.pc.getTransceivers()[3].sender.replaceTrack(noise); }
@@ -48,7 +36,8 @@ async function offer(opts) {
   desk.call('session:signal', { type: 'sdp', d: peer.pc.localDescription.toJSON() });
 }
 
-const sendInfo = () => peer.send({ k: 'info', perms, sound: !!noise });
+const sendInfo = () => peer.send({ k: 'info', perms, sound: !!noise, screens });
+let drew = false;
 let recording = false;
 let locked = false;
 function showState() {
@@ -92,6 +81,15 @@ function showPerms() {
   desk.on('signal', (m) => peer.signal(m).catch(console.error));
   desk.on('cursor', (c) => { shape = c; peer.send({ k: 'cursor', c }); });
   desk.on('locked', (on) => { locked = on; showState(); peer.send({ k: 'locked', on }); });
+  desk.on('screen', (x) => {
+    screens = x;
+    away = base !== 0 && x.n !== base;
+    base ||= x.n;
+    tune().catch(() => {});
+    peer.send({ k: 'screens', ...x });
+  });
+  desk.on('screen-signal', (m) => peer.send({ k: 'scr', m }));
+  desk.on('screen-failed', () => peer.send({ k: 'scr-no' }));
   desk.on('arrived', (a) => peer.send({ k: 'arrived', a }));
   desk.on('blocked', () => peer.send({ k: 'blocked' }));
   desk.on('output', async (t) => {
@@ -107,10 +105,13 @@ function showPerms() {
     if (failed) peer.send({ k: 'nocapture' }); });
   peer.addEventListener('ctl', async ({ detail: m }) => {
     if ('mbwk'.includes(m.k) || m.k === 'up') desk.input(m);
+    else if (m.k === 'screen') desk.call('host:screen', m.n).then(() => desk.call('host:screen-signal', { type: 'quality', q: quality }), () => peer.send({ k: 'scr-no' }));
+    else if (m.k === 'scr' && m.m) desk.call('host:screen-signal', m.m);
+    else if (m.k === 'draw') { if (!drew) { drew = true; peer.say('الجهاز الآخر يرسم على شاشتك', 'sys'); } desk.call('host:draw', { begin: m.b === 1, clear: m.x === undefined, x: m.x, y: m.y, color: m.c }); }
     else if (m.k === 'lock') desk.call('host:lock', m.on === true).then((on) => { if (on !== (m.on === true)) peer.send({ k: 'locked', on }); });
     else if (m.k === 'restart') desk.call('host:restart').then(() => { peer.say('طلب الجهاز الآخر إعادة تشغيل هذا الجهاز', 'sys'); peer.send({ k: 'restarting' }); }, () => peer.send({ k: 'restart-no' }));
     else if (m.k === 'recording') { recording = m.on === true; showState(); peer.say(recording ? 'بدأ الجهاز الآخر تسجيل الجلسة' : 'توقف تسجيل الجلسة', 'sys'); }
-    else if (m.k === 'quality' && Object.hasOwn(QUALITY, m.q)) { quality = m.q; tune(); }
+    else if (m.k === 'quality' && Object.hasOwn(QUALITY, m.q)) { quality = m.q; tune(); desk.call('host:screen-signal', { type: 'quality', q: quality }); }
     else if (m.k === 'command' && typeof m.t === 'string') {
       if (m.t) peer.say(`نُفّذ الأمر: ${m.t.slice(0, 4000)}`, 'sys');
       desk.call('host:command', m.t).catch(() => peer.send({ k: 'command-no' }));

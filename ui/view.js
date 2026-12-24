@@ -12,6 +12,9 @@ let told = false;
 let lost;
 const note = (t) => desk.call('session:log', t);
 let mode = 'dial';
+let drawing = false;
+let scr = null; // the connection of a further screen
+let screens = { n: 1, list: [] };
 const video = $('video');
 const area = $('screen');
 
@@ -64,6 +67,8 @@ function finish(reason) {
   $('side').hidden = true;
   peer?.hangUp?.();
   stopRecording();
+  closeScreen();
+  draw(false);
   peer?.pc.close();
   const [t, d] = CLOSED[reason] || ['انتهى الاتصال', ''];
   mode = 'again';
@@ -76,7 +81,7 @@ function start() {
   peer = new Peer(info);
   overlay('تمت الموافقة', 'يجري فتح الشاشة…');
   setupCall(peer);
-  peer.pc.ontrack = ({ track, transceiver }) => { if (transceiver === peer.pc.getTransceivers()[0]) video.srcObject = new MediaStream([track]);
+  peer.pc.ontrack = ({ track, transceiver }) => { if (transceiver === peer.pc.getTransceivers()[0]) { mainPicture = new MediaStream([track]); video.srcObject = mainPicture; }
     if (transceiver === peer.pc.getTransceivers()[3]) $('noise').srcObject = new MediaStream([track]); };
   peer.pc.onconnectionstatechange = () => {
     const s = peer.pc.connectionState;
@@ -103,13 +108,19 @@ function start() {
       note(`allowed ${JSON.stringify(perms)}`);
       $('viewonly').hidden = perms.control || info.mode !== 'control';
       if (!perms.control) video.style.cursor = area.style.cursor = '';
-      for (const id of ['win', 'taskmgr']) $(id).disabled = !perms.control;
+      for (const b of document.querySelectorAll('.needs-control')) b.disabled = !perms.control;
+      if (!perms.control) draw(false);
+      showRights(m);
+      if (m.screens) showScreens(m.screens);
       $('sound').disabled = !m.sound;
       $('rec').disabled = !perms.record;
       $('lock').disabled = !perms.lock;
       $('restart').disabled = !perms.restart;
       for (const [id, ok] of [['sound', m.sound], ['rec', perms.record], ['lock', perms.lock], ['restart', perms.restart]]) if (!ok) $(id).title = 'غير مسموح على الجهاز الآخر';
-    } else if (m.k === 'cursor' && /^[a-z-]{1,20}$/.test(m.c)) video.style.cursor = area.style.cursor = perms.control ? m.c : '';
+    } else if (m.k === 'screens') showScreens(m);
+    else if (m.k === 'scr') onScreen(m.m).catch((e) => note(`screen: ${e}`));
+    else if (m.k === 'scr-no') { closeScreen(); togglePanel(true); peer.say('تعذّر عرض تلك الشاشة', 'sys'); }
+    else if (m.k === 'cursor' && !drawing && /^[a-z-]{1,20}$/.test(m.c)) video.style.cursor = area.style.cursor = perms.control ? m.c : '';
     else if (m.k === 'arrived') {
       note(`arrived ${JSON.stringify(m.a)}`);
       if (m.a?.clicks > 0) clearTimeout(lost);
@@ -127,7 +138,7 @@ function start() {
 
 desk.on('signal', (m) => {
   if (m.type === 'status') {
-    if (m.status === 'accepted') { $('who').textContent = (m.name || info.peerId) + (info.mode === 'commands' ? ' · نافذة الأوامر' : ''); perms = m.perms; if (m.version !== info.version) older = m.version || 'أقدم من 2.2'; start(); }
+    if (m.status === 'accepted') { $('who').textContent = (m.name || '') + (info.mode === 'commands' ? ' · نافذة الأوامر' : ''); perms = m.perms; if (m.version !== info.version) older = m.version || 'أقدم من 2.2'; start(); }
     else if (m.status === 'badpass' || m.status === 'nopass') { mode = 'dial'; overlay(...STATUS[m.status], { pw: true, go: 'اتصال' }); $('pw').select(); }
     else if (STATUS[m.status]) { mode = 'again'; overlay(...STATUS[m.status], m.status === 'waiting' ? {} : { go: 'محاولة أخرى' }); }
   } else if (m.type === 'closed') finish(m.reason);
@@ -152,12 +163,93 @@ $('askcontrol').addEventListener('click', () => { if (peer.send({ k: 'control-as
 $('cancel').addEventListener('click', () => desk.call('session:end'));
 $('end').addEventListener('click', () => desk.call('session:end'));
 
+// ---- the screens of the other computer ----
+let mainPicture;
+let carried; // the screen that the session itself carries
+let earlyIce = [];
+function showScreens(x) {
+  if (!Array.isArray(x.list)) return;
+  const first = !screens.list.length;
+  if (!first && x.n !== screens.n) stopRecording(); // a recording is of one screen
+  screens = { n: x.n, list: x.list.slice(0, 16) };
+  if (first) carried = x.n;
+  if (x.n === carried) closeScreen();
+  $('screens').replaceChildren(...screens.list.map((d) => {
+    const b = document.createElement('button');
+    b.setAttribute('role', 'radio');
+    b.setAttribute('aria-checked', d.n === screens.n);
+    b.textContent = d.n;
+    b.title = `الشاشة ${d.n}، ${d.w}×${d.h}${d.main ? '، الرئيسية' : ''}`;
+    b.setAttribute('aria-label', b.title);
+    b.addEventListener('click', () => { if (d.n !== screens.n) send({ k: 'screen', n: d.n }); area.focus(); });
+    return b;
+  }));
+}
+function closeScreen() {
+  if (!scr) return;
+  scr.close();
+  scr = null;
+  video.srcObject = mainPicture;
+}
+async function onScreen(m) {
+  if (m?.type === 'sdp') {
+    scr?.close();
+    earlyIce = [];
+    const pc = scr = new RTCPeerConnection({ iceServers: info.ice });
+    pc.onicecandidate = ({ candidate }) => { if (candidate && scr === pc) send({ k: 'scr', m: { type: 'ice', c: candidate.toJSON() } }); };
+    pc.ontrack = ({ track }) => { if (scr === pc) video.srcObject = new MediaStream([track]); };
+    await pc.setRemoteDescription(m.d);
+    for (const c of earlyIce.splice(0)) await pc.addIceCandidate(c).catch(() => {});
+    await pc.setLocalDescription();
+    send({ k: 'scr', m: { type: 'sdp', d: pc.localDescription.toJSON() } });
+  } else if (m?.type === 'ice') {
+    if (scr?.remoteDescription) await scr.addIceCandidate(m.c).catch(() => {});
+    else earlyIce.push(m.c);
+  }
+}
+
+const RIGHTS = { control: 'الماوس ولوحة المفاتيح', clipboard: 'النسخ واللصق', files: 'نقل الملفات', sound: 'سماع الصوت', record: 'تسجيل الجلسة', restart: 'إعادة التشغيل', lock: 'قفل الإدخال', camera: 'الكاميرا', commands: 'سطر الأوامر' };
+function showRights(m) {
+  $('rightslist').replaceChildren(...Object.entries(RIGHTS).map(([k, t]) => {
+    const li = document.createElement('li');
+    const ok = !!m.perms[k];
+    li.className = ok ? 'yes' : 'no';
+    li.textContent = `${ok ? '✓' : '✗'} ${t}`;
+    return li;
+  }));
+}
+
+// ---- drawing over the other screen ----
+let ink = '#ef4444';
+function draw(on) {
+  drawing = on;
+  $('palette').hidden = !on;
+  $('draw').setAttribute('aria-pressed', on);
+  if (on) release();
+  video.style.cursor = area.style.cursor = on ? 'crosshair' : '';
+}
+function line(e, begin) {
+  const p = spot(e);
+  if (p?.inside) send({ k: 'draw', b: begin ? 1 : 0, x: +p.x.toFixed(4), y: +p.y.toFixed(4), c: parseInt(ink.slice(1), 16) });
+}
+$('draw').addEventListener('click', () => { draw(!drawing); area.focus(); });
+$('undraw').addEventListener('click', () => { draw(false); area.focus(); });
+$('wipe').addEventListener('click', () => send({ k: 'draw' }));
+for (const b of document.querySelectorAll('.ink')) {
+  b.style.background = b.dataset.ink;
+  b.addEventListener('click', () => { ink = b.dataset.ink; for (const x of document.querySelectorAll('.ink')) x.setAttribute('aria-pressed', x === b); });
+}
+let penDown = false;
+area.addEventListener('pointerdown', (e) => { if (drawing && e.button === 0 && !e.target.closest('.palette')) { penDown = true; area.setPointerCapture(e.pointerId); line(e, true); } });
+area.addEventListener('pointermove', (e) => { if (drawing && penDown) line(e, false); });
+for (const t of ['pointerup', 'pointercancel']) area.addEventListener(t, () => { penDown = false; });
+
 // ---- mouse and keyboard ----
-const can = () => perms.control && !ended && peer && $('over').hidden && !$('confirm').open;
+const can = () => !drawing && perms.control && !ended && peer && $('over').hidden && !$('confirm').open;
 const send = (m) => peer.send(m);
 
 function spot(e) {
-  const r = area.getBoundingClientRect();
+  const r = video.getBoundingClientRect();
   if (!video.videoWidth) return null;
   const k = Math.min(r.width / video.videoWidth, r.height / video.videoHeight);
   const [w, h] = [video.videoWidth * k, video.videoHeight * k];
@@ -186,7 +278,7 @@ area.addEventListener('pointerdown', (e) => {
 });
 // mousedown and mouseup, because pointer events fire once when several buttons are held
 area.addEventListener('mousedown', (e) => {
-  if (!can()) { if (peer && !ended) note(`click not sent: control ${perms.control}, cover ${!$('over').hidden}, question ${$('confirm').open}`); return; }
+  if (!can()) { if (peer && !ended && !drawing) note(`click not sent: control ${perms.control}, cover ${!$('over').hidden}, question ${$('confirm').open}`); return; }
   const p = spot(e);
   if (!p?.inside) return;
   e.preventDefault();
@@ -230,7 +322,7 @@ const press = (...codes) => {
   for (const c of codes.reverse()) send({ k: 'k', c, d: 0 });
   area.focus();
 };
-$('win').addEventListener('click', () => press('MetaLeft'));
+for (const b of document.querySelectorAll('[data-keys]')) b.addEventListener('click', () => press(...b.dataset.keys.split(' ')));
 $('taskmgr').addEventListener('click', () => press('ControlLeft', 'ShiftLeft', 'Escape'));
 
 // ---- commands ----
@@ -284,13 +376,13 @@ async function startRecording() {
     recorder = null;
     recorded = recorded.then(() => desk.call('rec:end')).catch(console.error);
     $('rec').setAttribute('aria-pressed', 'false');
-    $('rec').textContent = 'تسجيل';
+    $('rec').title = 'تسجيل الجلسة';
     peer.say(`حُفظ التسجيل في التنزيلات، مجلد BSM Desk: ${name}`, 'sys');
   };
   recorder.start(1000);
   send({ k: 'recording', on: true });
   $('rec').setAttribute('aria-pressed', 'true');
-  $('rec').textContent = 'إيقاف التسجيل';
+  $('rec').title = 'إيقاف التسجيل';
 }
 function stopRecording() { if (recorder?.state === 'recording') { recorder.stop(); peer.send({ k: 'recording', on: false }); } }
 
@@ -300,16 +392,40 @@ $('rec').addEventListener('click', () => {
   area.focus();
 });
 $('sound').addEventListener('click', () => { $('noise').muted = !$('noise').muted; $('sound').setAttribute('aria-pressed', !$('noise').muted); area.focus(); });
-function menu(on) { $('menu').hidden = !on; $('more').setAttribute('aria-expanded', on); }
-$('more').addEventListener('click', () => menu($('menu').hidden));
-$('menu').addEventListener('click', () => menu(false));
-window.addEventListener('pointerdown', (e) => { if (!$('actions').contains(e.target)) menu(false); });
-window.addEventListener('blur', () => menu(false));
+function menu(id) {
+  for (const b of document.querySelectorAll('[data-menu]')) {
+    const on = b.dataset.menu === id;
+    $(b.dataset.menu).hidden = !on;
+    b.setAttribute('aria-expanded', on);
+  }
+}
+for (const b of document.querySelectorAll('[data-menu]')) {
+  b.addEventListener('click', () => menu($(b.dataset.menu).hidden ? b.dataset.menu : ''));
+  $(b.dataset.menu).addEventListener('click', (e) => { if (e.target.closest('button')) menu(''); });
+}
+window.addEventListener('pointerdown', (e) => { if (!e.target.closest('.menu')) menu(''); });
+window.addEventListener('blur', () => menu(''));
+$('sendfiles').addEventListener('click', () => $('pick').click());
+$('sendprint').addEventListener('click', () => $('print').click());
+$('gotfiles').addEventListener('click', () => desk.call('file:folder'));
+$('star').addEventListener('click', async () => starred(await desk.call('session:star')));
+function starred(on) { $('star').setAttribute('aria-pressed', on); $('star').title = on ? 'إزالة من دفتر العناوين' : 'إضافة إلى دفتر العناوين'; }
+$('actual').addEventListener('click', () => {
+  const on = area.classList.toggle('actual');
+  $('actual').setAttribute('aria-pressed', on);
+  area.focus();
+});
 $('lock').addEventListener('click', () => { send({ k: 'lock', on: $('lock').getAttribute('aria-pressed') !== 'true' }); area.focus(); });
 $('restart').addEventListener('click', () => askSwap('سيُعاد تشغيل الجهاز الآخر بعد 10 ثوانٍ، وقد يضيع ما لم يُحفظ هناك.', false, 'restart'));
 function togglePanel(on) { $('side').hidden = !on; $('panel').setAttribute('aria-pressed', on); }
 $('panel').addEventListener('click', () => togglePanel($('side').hidden));
-$('quality').addEventListener('change', () => { send({ k: 'quality', q: $('quality').value }); area.focus(); });
+for (const b of document.querySelectorAll('[data-q]')) {
+  b.addEventListener('click', () => {
+    for (const x of document.querySelectorAll('[data-q]')) x.setAttribute('aria-checked', x === b);
+    send({ k: 'quality', q: b.dataset.q });
+    area.focus();
+  });
+}
 $('full').addEventListener('click', async () => {
   if (document.fullscreenElement) return document.exitFullscreen();
   await document.documentElement.requestFullscreen();
@@ -349,8 +465,9 @@ setInterval(async () => {
   if (!peer || ended || $('bar').hidden) return;
   let fps = 0;
   let rtt = 0;
+  if (scr) for (const r of (await scr.getStats()).values()) if (r.type === 'inbound-rtp') fps = Math.round(r.framesPerSecond || 0);
   for (const r of (await peer.pc.getStats()).values()) {
-    if (r.type === 'inbound-rtp' && r.kind === 'video' && r.mid === peer.pc.getTransceivers()[0].mid) fps = Math.round(r.framesPerSecond || 0);
+    if (!scr && r.type === 'inbound-rtp' && r.kind === 'video' && r.mid === peer.pc.getTransceivers()[0].mid) fps = Math.round(r.framesPerSecond || 0);
     if (r.type === 'candidate-pair' && r.nominated && r.currentRoundTripTime) rtt = Math.round(r.currentRoundTripTime * 1000);
   }
   $('stats').textContent = info.mode === 'control' ? `${rtt} ms · ${fps} fps` : `${rtt} ms`;
@@ -358,6 +475,8 @@ setInterval(async () => {
 
 desk.call('session:info').then((i) => {
   info = i;
+  $('number').textContent = i.peerId.replace(/(\d{3})(?=\d)/g, '$1 ');
+  starred(i.starred);
   document.body.classList.toggle('talk', i.mode !== 'control' && i.mode !== 'commands');
   for (const e of document.querySelectorAll('.only-control')) e.hidden = i.mode !== 'control' && !(i.mode === 'commands' && e.classList.contains('only-commands'));
   document.body.classList.toggle('commands', i.mode === 'commands');

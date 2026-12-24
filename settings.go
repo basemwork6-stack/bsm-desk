@@ -28,20 +28,22 @@ type recent struct {
 
 type settings struct {
 	file            string
-	Name            string   `json:"name"`
-	PasswordHash    string   `json:"passwordHash"`
-	AskWithPassword bool     `json:"askWithPassword"`
-	Perms           perms    `json:"perms"`
-	Autostart       bool     `json:"autostart"`
-	KeepAwake       bool     `json:"keepAwake"`
-	Recents         []recent `json:"recents"`
-	Server          string   `json:"server"`
-	View            string   `json:"view"` // how recent sessions are shown
-	Key             string   `json:"key"`
-	License         string   `json:"license,omitempty"`
-	OwnerKey        string   `json:"ownerKey,omitempty"` // sealed; only on the developer's computer
-	Issued          []issued `json:"issued,omitempty"`   // licences made here
-	TrayHintShown   bool     `json:"trayHintShown"`
+	Name            string    `json:"name"`
+	PasswordHash    string    `json:"passwordHash"`
+	AskWithPassword bool      `json:"askWithPassword"`
+	Perms           perms     `json:"perms"`
+	Autostart       bool      `json:"autostart"`
+	KeepAwake       bool      `json:"keepAwake"`
+	Recents         []recent  `json:"recents"`
+	Server          string    `json:"server"`
+	View            string    `json:"view"` // how recent sessions are shown
+	Key             string    `json:"key"`
+	Book            []contact `json:"book,omitempty"`
+	History         []*visit  `json:"history,omitempty"`
+	License         string    `json:"license,omitempty"`
+	OwnerKey        string    `json:"ownerKey,omitempty"` // sealed; only on the developer's computer
+	Issued          []issued  `json:"issued,omitempty"`   // licences made here
+	TrayHintShown   bool      `json:"trayHintShown"`
 }
 
 func loadSettings(dir string) *settings {
