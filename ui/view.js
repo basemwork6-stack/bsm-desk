@@ -63,6 +63,7 @@ function finish(reason) {
   $('bar').hidden = true;
   $('side').hidden = true;
   peer?.hangUp?.();
+  stopRecording();
   peer?.pc.close();
   const [t, d] = CLOSED[reason] || ['انتهى الاتصال', ''];
   mode = 'again';
@@ -75,7 +76,8 @@ function start() {
   peer = new Peer(info);
   overlay('تمت الموافقة', 'يجري فتح الشاشة…');
   setupCall(peer);
-  peer.pc.ontrack = ({ track, transceiver }) => { if (transceiver === peer.pc.getTransceivers()[0]) video.srcObject = new MediaStream([track]); };
+  peer.pc.ontrack = ({ track, transceiver }) => { if (transceiver === peer.pc.getTransceivers()[0]) video.srcObject = new MediaStream([track]);
+    if (transceiver === peer.pc.getTransceivers()[3]) $('noise').srcObject = new MediaStream([track]); };
   peer.pc.onconnectionstatechange = () => {
     const s = peer.pc.connectionState;
     if (s === 'connected') { live = true; clearTimeout(peer.dead); }
@@ -94,7 +96,7 @@ function start() {
     if (info.mode !== 'files') peer.startCall(info.mode === 'video');
     else if (perms.files) $('pick').focus();
   });
-  peer.addEventListener('activity', () => { togglePanel(true); });
+  peer.addEventListener('activity', () => { togglePanel(true); desk.call('session:attention'); });
   peer.addEventListener('ctl', ({ detail: m }) => {
     if (m.k === 'info') {
       perms = m.perms;
@@ -102,6 +104,11 @@ function start() {
       $('viewonly').hidden = perms.control || info.mode !== 'control';
       if (!perms.control) video.style.cursor = area.style.cursor = '';
       for (const id of ['win', 'taskmgr']) $(id).disabled = !perms.control;
+      $('sound').disabled = !m.sound;
+      $('rec').disabled = !perms.record;
+      $('lock').disabled = !perms.lock;
+      $('restart').disabled = !perms.restart;
+      for (const [id, ok] of [['sound', m.sound], ['rec', perms.record], ['lock', perms.lock], ['restart', perms.restart]]) if (!ok) $(id).title = 'غير مسموح على الجهاز الآخر';
     } else if (m.k === 'cursor' && /^[a-z-]{1,20}$/.test(m.c)) video.style.cursor = area.style.cursor = perms.control ? m.c : '';
     else if (m.k === 'arrived') {
       note(`arrived ${JSON.stringify(m.a)}`);
@@ -111,6 +118,9 @@ function start() {
     else if (m.k === 'blocked') { togglePanel(true); peer.say('توجد على الجهاز الآخر نافذة تعمل بصلاحيات المدير، ولا يسمح ويندوز بالتحكم بها. للتحكم بكل النوافذ شغّل BSM Desk على ذلك الجهاز بالزر الأيمن ثم «تشغيل كمسؤول».', 'sys'); }
     else if (m.k === 'output' && typeof m.t === 'string') print(m.t);
     else if (m.k === 'command-no') print('\n[تعذّر تنفيذ الأمر على الجهاز الآخر]\n');
+    else if (m.k === 'locked') { $('lock').setAttribute('aria-pressed', m.on === true); peer.say(m.on === true ? 'الماوس ولوحة المفاتيح على الجهاز الآخر مقفلان الآن، ولا يعمل إلا تحكمك' : 'فُتح قفل الإدخال على الجهاز الآخر', 'sys'); }
+    else if (m.k === 'restarting') { togglePanel(true); peer.say('سيُعاد تشغيل الجهاز الآخر بعد 10 ثوانٍ. يعود البرنامج للعمل هناك بعد تسجيل الدخول إلى ويندوز، إذا كان مثبتًا.', 'sys'); }
+    else if (m.k === 'restart-no') { togglePanel(true); peer.say('تعذّرت إعادة تشغيل الجهاز الآخر', 'sys'); }
     else if (m.k === 'nocapture') { togglePanel(true); peer.say('تعذّر على الجهاز الآخر التقاط شاشته', 'sys'); }
   });
 }
@@ -262,7 +272,41 @@ $('cmd').addEventListener('keydown', (e) => {
 });
 $('cmdstop').addEventListener('click', () => { send({ k: 'command-stop' }); $('cmd').focus(); });
 
+// ---- recording, kept on this computer ----
+let recorder;
+let recorded = Promise.resolve();
+async function startRecording() {
+  const name = await desk.call('rec:begin');
+  const tracks = [...video.srcObject.getTracks(), ...($('noise').srcObject && !$('sound').disabled ? $('noise').srcObject.getTracks() : [])];
+  recorder = new MediaRecorder(new MediaStream(tracks), { videoBitsPerSecond: 4e6 });
+  recorder.ondataavailable = ({ data }) => { if (data.size) recorded = recorded.then(() => fetch('rec', { method: 'POST', body: data })).catch(console.error); };
+  recorder.onstop = () => {
+    recorder = null;
+    recorded = recorded.then(() => desk.call('rec:end')).catch(console.error);
+    $('rec').setAttribute('aria-pressed', 'false');
+    $('rec').textContent = 'تسجيل';
+    peer.say(`حُفظ التسجيل في التنزيلات، مجلد BSM Desk: ${name}`, 'sys');
+  };
+  recorder.start(1000);
+  send({ k: 'recording', on: true });
+  $('rec').setAttribute('aria-pressed', 'true');
+  $('rec').textContent = 'إيقاف التسجيل';
+}
+function stopRecording() { if (recorder?.state === 'recording') { recorder.stop(); peer.send({ k: 'recording', on: false }); } }
+
 // ---- toolbar ----
+$('rec').addEventListener('click', () => {
+  if (recorder) { stopRecording(); togglePanel(true); } else startRecording().catch((e) => { note(`recording: ${e}`); togglePanel(true); peer.say('تعذّر بدء التسجيل', 'sys'); });
+  area.focus();
+});
+$('sound').addEventListener('click', () => { $('noise').muted = !$('noise').muted; $('sound').setAttribute('aria-pressed', !$('noise').muted); area.focus(); });
+function menu(on) { $('menu').hidden = !on; $('more').setAttribute('aria-expanded', on); }
+$('more').addEventListener('click', () => menu($('menu').hidden));
+$('menu').addEventListener('click', () => menu(false));
+window.addEventListener('pointerdown', (e) => { if (!$('actions').contains(e.target)) menu(false); });
+window.addEventListener('blur', () => menu(false));
+$('lock').addEventListener('click', () => { send({ k: 'lock', on: $('lock').getAttribute('aria-pressed') !== 'true' }); area.focus(); });
+$('restart').addEventListener('click', () => askSwap('سيُعاد تشغيل الجهاز الآخر بعد 10 ثوانٍ، وقد يضيع ما لم يُحفظ هناك.', false, 'restart'));
 function togglePanel(on) { $('side').hidden = !on; $('panel').setAttribute('aria-pressed', on); }
 $('panel').addEventListener('click', () => togglePanel($('side').hidden));
 $('quality').addEventListener('change', () => { send({ k: 'quality', q: $('quality').value }); area.focus(); });
@@ -270,23 +314,26 @@ $('full').addEventListener('click', async () => {
   if (document.fullscreenElement) return document.exitFullscreen();
   await document.documentElement.requestFullscreen();
   // Alt+Tab, the Windows key and Esc go to the other computer while full screen
-  await navigator.keyboard?.lock?.().catch(() => {});
+  // The page around this tab has to ask
+  await parent.navigator.keyboard?.lock?.().catch(() => {});
   area.focus();
 });
 document.addEventListener('fullscreenchange', () => {
   $('full').textContent = document.fullscreenElement ? 'خروج من ملء الشاشة' : 'ملء الشاشة';
   desk.call('session:fullscreen', !!document.fullscreenElement);
-  if (!document.fullscreenElement) navigator.keyboard?.unlock?.();
+  if (!document.fullscreenElement) parent.navigator.keyboard?.unlock?.();
 });
 
 let asked = false;
-function askSwap(text, byPeer) { asked = byPeer; release(); $('confirmtext').textContent = text; if (!$('confirm').open) $('confirm').showModal(); }
+let question = 'swap';
+function askSwap(text, byPeer, what = 'swap') { asked = byPeer; question = what; release(); $('confirmtitle').textContent = what === 'swap' ? 'تبديل الأدوار' : 'إعادة تشغيل الجهاز الآخر'; $('yes').textContent = what === 'swap' ? 'تبديل' : 'إعادة التشغيل'; $('confirmtext').textContent = text; if (!$('confirm').open) $('confirm').showModal(); }
 $('swap').addEventListener('click', () => askSwap('سيرى الجهاز الآخر شاشتك ويتحكم بجهازك، وينتهي تحكمك به.', false));
 $('no').addEventListener('click', () => $('confirm').close());
 $('confirm').addEventListener('close', () => { if (asked) send({ k: 'switch-no' }); asked = false; });
 $('yes').addEventListener('click', async () => {
   asked = false;
   $('confirm').close();
+  if (question === 'restart') { send({ k: 'restart' }); return; }
   const token = await desk.call('switch:grant');
   if (token) send({ k: 'switch-token', token });
 });

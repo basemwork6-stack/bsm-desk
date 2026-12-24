@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 )
@@ -58,6 +59,16 @@ func startWeb(a *app) (*webServer, error) {
 				return
 			}
 			json.NewEncoder(rw).Encode(got)
+			return
+		}
+		if rest == "rec" && r.Method == http.MethodPost {
+			var f *os.File
+			done := make(chan struct{})
+			a.post(func() { f = v.(*session).rec; close(done) })
+			<-done
+			if err := appendRecord(f, http.MaxBytesReader(rw, r.Body, 64<<20)); err != nil {
+				http.Error(rw, err.Error(), http.StatusForbidden)
+			}
 			return
 		}
 		if rest == "bus" {

@@ -52,6 +52,11 @@ func (w *testWindow) Eval(js string) { emit(map[string]any{"op": "eval", "id": w
 func (w *testWindow) EvalWithGesture(js string) {
 	emit(map[string]any{"op": "eval", "id": w.id, "js": js, "gesture": true})
 }
+func (w *testWindow) Grow(x, y int) {
+	if x > 0 {
+		emit(map[string]any{"op": "size", "id": w.id, "w": x, "h": y})
+	}
+}
 func (w *testWindow) Show()              {}
 func (w *testWindow) Close()             { emit(map[string]any{"op": "close", "id": w.id}) }
 func (w *testWindow) SetFullscreen(bool) {}
@@ -78,6 +83,9 @@ func runShell(dir string, hidden, replace bool) {
 		if w == nil {
 			continue
 		}
+		if m.Op == "hide" {
+			w.o.OnHide()
+		}
 		if m.Op == "closed" {
 			w.o.OnClosed()
 		}
@@ -97,9 +105,14 @@ func trayTitle(string) string         { return "" }
 func askPrinter(string) error         { return nil }
 func systemState() map[string]any     { return map[string]any{} }
 func setAutostart(bool) error         { return nil }
-func openMail(string) error           { return nil }
-func stayAwake(system, screen bool)   {}
-func openFolder(string) error         { return nil }
+func lockInput(func()) bool {
+	return os.WriteFile(os.Getenv("BSM_CURSOR")+".lock", nil, 0o600) == nil
+}
+func unlockInput(bool)              { os.Remove(os.Getenv("BSM_CURSOR") + ".lock") }
+func restartComputer() error        { return os.WriteFile(os.Getenv("BSM_CURSOR")+".restart", nil, 0o600) }
+func openMail(string) error         { return nil }
+func stayAwake(system, screen bool) {}
+func openFolder(string) error       { return nil }
 
 type xInput struct{ w, h float64 }
 

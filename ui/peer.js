@@ -49,8 +49,8 @@ class Peer extends EventTarget {
   async signal(m) {
     if (m.type === 'sdp') {
       await this.pc.setRemoteDescription(m.d);
-      // Order fixed by the host: screen, voice, camera. The last two carry both ways.
-      if (m.d.type === 'offer') for (const t of this.pc.getTransceivers().slice(1)) t.direction = 'sendrecv';
+      // Order fixed by the host: screen, voice, camera, sound. Voice and camera carry both ways.
+      if (m.d.type === 'offer') for (const t of this.pc.getTransceivers().slice(1, 3)) t.direction = 'sendrecv';
       for (const c of this.early.splice(0)) await this.pc.addIceCandidate(c).catch(() => {});
       if (m.d.type === 'offer') {
         await this.pc.setLocalDescription();

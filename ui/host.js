@@ -24,14 +24,18 @@ async function tune() {
 }
 
 let captured;
+let withSound = false;
+let noise = null; // what this computer plays, if the other side may hear it
 window.startCapture = async () => {
   try {
-    const stream = await navigator.mediaDevices.getDisplayMedia({ video: { displaySurface: 'monitor', frameRate: { ideal: 30, max: 30 } }, audio: false });
+    const stream = await navigator.mediaDevices.getDisplayMedia({ video: { displaySurface: 'monitor', frameRate: { ideal: 30, max: 30 } }, audio: withSound && { restrictOwnAudio: true, echoCancellation: false, noiseSuppression: false, autoGainControl: false }, systemAudio: withSound ? 'include' : 'exclude' });
+    [noise] = stream.getAudioTracks();
     const [track] = stream.getVideoTracks();
     desk.call('session:log', `capture: ${track.label} ${JSON.stringify(track.getSettings())}`);
-    if ((track.getSettings().displaySurface || 'monitor') !== 'monitor') { track.stop(); throw new Error('not a screen'); }
+    if ((track.getSettings().displaySurface || 'monitor') !== 'monitor') { track.stop(); noise?.stop(); throw new Error('not a screen'); }
     sender.track?.stop();
     await sender.replaceTrack(track);
+    if (noise) { noise.contentHint = 'music'; await peer.pc.getTransceivers()[3].sender.replaceTrack(noise); }
     await tune();
     // Someone may stop the sharing from the system's own bar
     track.onended = () => desk.call('session:end');
@@ -44,7 +48,14 @@ async function offer(opts) {
   desk.call('session:signal', { type: 'sdp', d: peer.pc.localDescription.toJSON() });
 }
 
-const sendInfo = () => peer.send({ k: 'info', perms });
+const sendInfo = () => peer.send({ k: 'info', perms, sound: !!noise });
+let recording = false;
+let locked = false;
+function showState() {
+  const t = [locked && 'قفل الجهاز الآخر الماوس ولوحة المفاتيح هنا. اضغط Esc ثلاث ثوانٍ لفتحهما.', recording && 'الجهاز الآخر يسجّل هذه الجلسة.'].filter(Boolean);
+  $('state').textContent = t.join(' ');
+  $('state').hidden = !t.length;
+}
 
 async function capture() {
   try {
@@ -53,7 +64,9 @@ async function capture() {
       setTimeout(() => reject(new Error('timeout')), 60000);
       desk.call('host:capture').catch(reject);
     });
-  } catch (e) { desk.call('session:log', `capture failed: ${e}`); failed = String(e); peer.say(`تعذّر التقاط الشاشة (${e.name || e})`, 'sys'); }
+  } catch (e) {
+    if (withSound) { withSound = false; desk.call('session:log', `capture with sound failed: ${e}`); await capture(); return; }
+    desk.call('session:log', `capture failed: ${e}`); failed = String(e); peer.say(`تعذّر التقاط الشاشة (${e.name || e})`, 'sys'); }
 }
 
 function showPerms() {
@@ -72,10 +85,13 @@ function showPerms() {
   sender = peer.pc.addTransceiver('video', { direction: 'sendonly' }).sender;
   peer.pc.addTransceiver('audio', { direction: 'sendrecv' });
   peer.pc.addTransceiver('video', { direction: 'sendrecv' });
+  peer.pc.addTransceiver('audio', { direction: 'sendonly' });
+  peer.noCamera = !perms.camera;
   setupCall(peer);
   if (info.byPerson && (mode === 'voice' || mode === 'video')) peer.expectCall();
   desk.on('signal', (m) => peer.signal(m).catch(console.error));
   desk.on('cursor', (c) => { shape = c; peer.send({ k: 'cursor', c }); });
+  desk.on('locked', (on) => { locked = on; showState(); peer.send({ k: 'locked', on }); });
   desk.on('arrived', (a) => peer.send({ k: 'arrived', a }));
   desk.on('blocked', () => peer.send({ k: 'blocked' }));
   desk.on('output', async (t) => {
@@ -91,6 +107,9 @@ function showPerms() {
     if (failed) peer.send({ k: 'nocapture' }); });
   peer.addEventListener('ctl', async ({ detail: m }) => {
     if ('mbwk'.includes(m.k) || m.k === 'up') desk.input(m);
+    else if (m.k === 'lock') desk.call('host:lock', m.on === true).then((on) => { if (on !== (m.on === true)) peer.send({ k: 'locked', on }); });
+    else if (m.k === 'restart') desk.call('host:restart').then(() => { peer.say('طلب الجهاز الآخر إعادة تشغيل هذا الجهاز', 'sys'); peer.send({ k: 'restarting' }); }, () => peer.send({ k: 'restart-no' }));
+    else if (m.k === 'recording') { recording = m.on === true; showState(); peer.say(recording ? 'بدأ الجهاز الآخر تسجيل الجلسة' : 'توقف تسجيل الجلسة', 'sys'); }
     else if (m.k === 'quality' && Object.hasOwn(QUALITY, m.q)) { quality = m.q; tune(); }
     else if (m.k === 'command' && typeof m.t === 'string') {
       if (m.t) peer.say(`نُفّذ الأمر: ${m.t.slice(0, 4000)}`, 'sys');
@@ -105,7 +124,7 @@ function showPerms() {
     if (s === 'connected') { restarts = 0; tune(); }
     if (s === 'failed') { if (restarts++ < 2) await offer({ iceRestart: true }); else desk.call('session:end'); }
   };
-  if (mode === 'control') await capture();
+  if (mode === 'control') { withSound = perms.sound; await capture(); }
   await offer();
 
   $('end').addEventListener('click', () => desk.call('session:end'));

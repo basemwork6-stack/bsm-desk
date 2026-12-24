@@ -16,6 +16,7 @@ function setupCall(peer) {
     $('ring').hidden = state !== 'ringing';
     $('incall').hidden = state !== 'live' && state !== 'calling';
     $('mute').hidden = $('cam').hidden = state !== 'live';
+    if (peer.noCamera) $('cam').hidden = true;
     if (text !== undefined) $('calltext').textContent = text;
   }
 
@@ -28,6 +29,7 @@ function setupCall(peer) {
   }
 
   async function camera(on) {
+    if (on && peer.noCamera) return;
     if (on && !cam) {
       let track;
       try { [track] = (await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { max: 24 } } })).getVideoTracks(); } catch { say('تعذّر فتح الكاميرا على هذا الجهاز'); }
@@ -106,7 +108,7 @@ function setupCall(peer) {
       state = 'ringing';
       wantVideo = !!m.v;
       if (expected) { expected = false; peer.send({ k: 'call-yes' }); begin(); return; }
-      show(m.v ? 'مكالمة فيديو واردة. عند الرد تُفتح الكاميرا والميكروفون.' : 'مكالمة صوتية واردة');
+      show(m.v && !peer.noCamera ? 'مكالمة فيديو واردة. عند الرد تُفتح الكاميرا والميكروفون.' : 'مكالمة صوتية واردة');
       peer.emit('activity');
     } else if (m.k === 'call-yes' && state === 'calling') begin();
     else if (m.k === 'call-no' && state === 'calling') stop('لم يقبل الطرف الآخر المكالمة');

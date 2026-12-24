@@ -70,30 +70,171 @@ async function machine(name, display, owner) {
       pages.get(m.id)?.then(async (p) => {
         if (m.op === 'eval') await p.cdp.send('Runtime.evaluate', { expression: m.js, userGesture: !!m.gesture });
         if (m.op === 'close') await p.close();
+        if (m.op === 'size' && !process.env.REAL_SCREEN) await p.setViewportSize({ width: m.w, height: m.h });
       }).catch(() => {});
     }
   });
+  // Sessions are tabs: frames inside the main page. This gives a frame what a page has.
+  const mainPage = async () => { for (const x of pages.values()) { const p = await x; if (p.file === 'main.html') return p; } };
+  const views = async () => (await mainPage())?.frames().filter((f) => f.url().endsWith('/view.html')) || [];
+  const wrap = (f) => new Proxy(f, { get(t, k) {
+    if (['screenshot', 'mouse', 'keyboard', 'bringToFront'].includes(k)) { const v = f.page()[k]; return typeof v === 'function' ? v.bind(f.page()) : v; }
+    if (k === 'isClosed') return () => f.isDetached();
+    const v = t[k];
+    return typeof v === 'function' ? v.bind(t) : v;
+  } });
   const page = (file) => until(`${name} ${file}`, async () => {
+    if (file === 'view.html') { const f = (await views())[0]; return f && wrap(f); }
     for (const x of pages.values()) { const p = await x; if (p.file === file && !p.isClosed()) return p; }
   });
   const main = await page('main.html');
   await main.waitForFunction(() => /\d/.test(document.getElementById('myid').textContent));
   if (SERVER) await main.waitForFunction(() => document.getElementById('status').textContent === 'متصل بالإنترنت');
-  return { browser, child, name, shape, stuck, display, env, dir, main, page, id: (await main.textContent('#myid')).replace(/\s/g, ''), inbox: path.join(root, name, 'BSM Desk'), count: () => pages.size };
+  return { tell, views: async () => (await views()).map(wrap), browser, child, name, shape, stuck, display, env, dir, main, page, id: (await main.textContent('#myid')).replace(/\s/g, ''), inbox: path.join(root, name, 'BSM Desk'), count: async () => pages.size + (await views()).length };
 }
 const sh = (m, cmd, ...a) => execFileSync(cmd, a, { env: m.env, input: m.input }).toString();
 
 // C is limited to one device, gets a licence made on A, and then controls A and B at once
+// What visitors may do: presets, the lock against changes, the one-time password, and each new permission at work
+async function visitors() {
+  const [A, B] = await Promise.all([machine('A', `:${D}`), machine('B', `:${D + 1}`)]);
+  const saved = () => JSON.parse(fs.readFileSync(path.join(B.dir, 'settings.json'))).perms;
+  const enter = async (pw) => {
+    if (await A.main.isVisible('#hometab')) await A.main.click('#hometab');
+    await A.main.fill('#peer', B.id);
+    await A.main.click('#go');
+    const v = await A.page('view.html');
+    await v.waitForSelector('#go:visible');
+    await v.fill('#pw', pw);
+    await v.click('#go');
+    return v;
+  };
+  const live = (v) => v.waitForFunction(() => document.getElementById('over').hidden && document.getElementById('video').videoWidth > 0);
+  const free = async () => { await until('both free', async () => await A.count() === 1 && await B.count() === 1); };
+
+  await B.main.click('[data-low=guests]');
+  assert.equal(await B.main.isDisabled('[data-preset=full]'), true);
+  await B.main.screenshot({ path: `${shots}/guests-locked.png` });
+  await B.main.click('#unlock');
+  await B.main.click('[data-preset=view]');
+  await until('view only', () => Object.values(saved()).every((x) => !x));
+  const first = await B.main.textContent('#once');
+  assert.match(first, /^[a-z2-9]{6}$/);
+  let v = await enter(` ${first.toUpperCase()} `);
+  await live(v);
+  assert.deepEqual(await v.evaluate(() => ['win', 'rec', 'lock', 'restart', 'sound'].map((id) => document.getElementById(id).disabled)), [true, true, true, true, true]);
+  // the page's own switches are not what protects: ask the other side directly
+  const pos = sh(B, 'xdotool', 'getmouselocation');
+  await v.evaluate(() => { for (const m of [{ k: 'm', x: 0.9, y: 0.9 }, { k: 'lock', on: true }, { k: 'restart' }]) peer.send(m); });
+  await sleep(500);
+  assert.equal(sh(B, 'xdotool', 'getmouselocation'), pos);
+  assert.ok(!fs.existsSync(`${B.shape}.lock`) && !fs.existsSync(`${B.shape}.restart`));
+  await v.click('#end');
+  await free();
+  step('one-time password lets in, view only allows nothing else');
+
+  assert.notEqual(await B.main.textContent('#once'), first);
+  v = await enter(first);
+  await v.waitForFunction(() => document.getElementById('title').textContent.includes('غير صحيحة'));
+  await v.click('#cancel');
+  await free();
+  step('it works once only');
+
+  await B.main.click('[data-preset=full]');
+  await until('all on', () => Object.values(saved()).every((x) => x));
+  await B.main.screenshot({ path: `${shots}/guests.png` });
+  // the test screen has no sound of its own, so a tone stands in for it
+  await B.browser.contexts()[0].addInitScript(() => {
+    const real = navigator.mediaDevices.getDisplayMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getDisplayMedia = async (o) => {
+      window.askedSound = !!o.audio;
+      const s = await real({ ...o, audio: false });
+      if (o.audio) { const c = new AudioContext(); const w = c.createOscillator(); const d = c.createMediaStreamDestination(); w.connect(d); w.start(); s.addTrack(d.stream.getAudioTracks()[0]); }
+      return s;
+    };
+  });
+  v = await enter(await B.main.textContent('#once'));
+  await live(v);
+  const h = await B.page('host.html');
+  assert.equal(await h.evaluate(() => askedSound), true);
+  await v.waitForFunction(async () => [...(await peer.pc.getStats()).values()].some((r) => r.type === 'inbound-rtp' && r.kind === 'audio' && r.mid === peer.pc.getTransceivers()[3].mid && r.totalAudioEnergy > 0));
+  await v.click('#sound');
+  assert.equal(await v.evaluate(() => document.getElementById('noise').muted), true);
+  await v.click('#sound');
+  step('sound of the other device');
+
+  await v.click('#rec');
+  await h.waitForFunction(() => document.getElementById('state').textContent.includes('يسجّل'));
+  await sleep(2600);
+  await v.click('#rec');
+  const film = () => fs.readdirSync(A.inbox).find((f) => f.startsWith('تسجيل') && f.endsWith('.webm'));
+  await v.waitForFunction(() => document.getElementById('log').textContent.includes('حُفظ التسجيل'));
+  await sleep(500);
+  assert.ok(fs.statSync(path.join(A.inbox, film())).size > 5000);
+  const streams = await A.main.evaluate(async (b64) => {
+    const e = document.createElement('video');
+    e.src = URL.createObjectURL(new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], { type: 'video/webm' }));
+    e.muted = true;
+    await e.play();
+    await new Promise((r) => { setTimeout(r, 900); });
+    return [e.videoWidth > 0, e.currentTime > 0.3];
+  }, fs.readFileSync(path.join(A.inbox, film())).toString('base64'));
+  assert.deepEqual(streams, [true, true]);
+  step('recording, shown on the other side, plays back');
+
+  await v.click('#more');
+  await A.main.screenshot({ path: `${shots}/actions.png` });
+  await v.click('#lock');
+  await until('locked', () => fs.existsSync(`${B.shape}.lock`));
+  await h.waitForFunction(() => document.getElementById('state').textContent.includes('Esc'));
+  await h.screenshot({ path: `${shots}/host-locked.png` });
+  await v.click('#more');
+  await v.click('#lock');
+  await until('unlocked', () => !fs.existsSync(`${B.shape}.lock`));
+  await v.waitForFunction(() => document.getElementById('lock').getAttribute('aria-pressed') === 'false');
+  await v.click('#more');
+  await v.click('#lock');
+  await until('locked again', () => fs.existsSync(`${B.shape}.lock`));
+  await v.click('#more');
+  await v.click('#restart');
+  await sleep(300);
+  assert.ok(!fs.existsSync(`${B.shape}.restart`));
+  await v.click('#yes');
+  await until('restart', () => fs.existsSync(`${B.shape}.restart`));
+  await v.click('#end');
+  await free();
+  assert.ok(!fs.existsSync(`${B.shape}.lock`));
+  step('input lock and restart; the lock opens when the session ends');
+
+  await B.main.click('[data-perm=camera]');
+  await until('no camera', () => saved().camera === false && saved().control === true);
+  assert.equal(await B.main.getAttribute('[data-preset=manual]', 'aria-checked'), 'true');
+  v = await enter(await B.main.textContent('#once'));
+  await live(v);
+  const h2 = await B.page('host.html');
+  await v.click('#panel');
+  await v.click('#callvideo');
+  await h2.click('#callyes');
+  await v.waitForFunction(() => peer.pc.getSenders()[1].track);
+  await sleep(1200);
+  assert.deepEqual(await h2.evaluate(() => [!!peer.pc.getSenders()[1].track, !!peer.pc.getSenders()[2].track, document.getElementById('cam').hidden]), [true, false, true]);
+  await v.click('#end');
+  await free();
+  step('camera stays closed when not allowed');
+  console.log('ALL PASSED');
+}
+
 async function licences() {
   const [A, B, C] = await Promise.all([machine('A', `:${D}`, true), machine('B', `:${D + 1}`), machine('C', `:${D + 2}`)]);
   const open = async (to) => {
+    if (await C.main.isVisible('#hometab')) await C.main.click('#hometab');
     await C.main.fill('#peer', to.id);
     await C.main.click('#go');
   };
   const join = async (to) => {
     await open(to);
     const v = await until('its window', async () => {
-      for (const p of C.browser.contexts()[0].pages()) if (p.file === 'view.html' && await p.evaluate((id) => info?.peerId === id, to.id).catch(() => false)) return p;
+      for (const p of await C.views()) if (await p.evaluate((id) => info?.peerId === id, to.id).catch(() => false)) return p;
     });
     await v.waitForSelector('#go:visible');
     await v.click('#go');
@@ -135,6 +276,25 @@ async function licences() {
     await v.evaluate((f) => peer.send({ k: 'm', x: f, y: 0.5 }), x);
     await until('mouse', () => Math.abs(Number(sh(m, 'xdotool', 'getmouselocation').match(/x:(\d+)/)[1]) - 1280 * x) < 4, 5000);
   }
+  // tabs: each shows its own device, news in the other one is marked, and typing goes to the one shown
+  const tabs = C.main.locator('.win [role=tab]');
+  assert.deepEqual(await tabs.allTextContents(), ['B', 'A']);
+  assert.equal(await tabs.nth(1).getAttribute('aria-selected'), 'true');
+  const hostB = await B.page('host.html');
+  await hostB.fill('#text', 'مرحبا');
+  await hostB.press('#text', 'Enter');
+  await C.main.waitForSelector('.win:first-child .news, .win .news');
+  await C.main.screenshot({ path: `${shots}/tabs.png` });
+  await tabs.nth(0).click();
+  assert.equal(await C.main.locator('.news').count(), 0);
+  assert.equal(await one.evaluate(() => document.hasFocus()), true);
+  assert.equal(await two.evaluate(() => document.hasFocus()), false);
+  await one.click('#full');
+  await C.main.waitForFunction(() => document.fullscreenElement?.tagName === 'IFRAME');
+  await C.main.screenshot({ path: `${shots}/tab-full.png` });
+  await C.main.evaluate(() => document.exitFullscreen());
+  await one.waitForFunction(() => !document.fullscreenElement);
+  step('a tab for each device');
   await one.setInputFiles('#files', { name: 'b.txt', mimeType: 'text/plain', buffer: Buffer.from('b') });
   await two.setInputFiles('#files', { name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('a') });
   await until('files', () => fs.existsSync(path.join(B.inbox, 'b.txt')) && fs.existsSync(path.join(A.inbox, 'a.txt')) && !fs.existsSync(path.join(A.inbox, 'b.txt')));
@@ -142,10 +302,20 @@ async function licences() {
   await open({ id: '999999999' });
   await C.main.waitForFunction(() => document.getElementById('dialerr').textContent.includes('ترخيصك'));
   step('a third is refused');
+  await tabs.nth(0).click();
+  await C.main.locator('.win .ico').nth(0).click();
+  await until('one tab left', async () => (await C.views()).length === 1);
+  await until('B is free', async () => await B.count() === 1);
+  assert.equal(await tabs.nth(0).getAttribute('aria-selected'), 'true');
+  C.tell({ op: 'hide', id: 1 });
+  await until('all ended', async () => (await C.views()).length === 0 && await A.count() === 1);
+  await C.main.waitForSelector('#peer:visible');
+  step('closing a tab ends that session, closing the window ends all');
   console.log('ALL PASSED');
 }
 
 (async () => {
+  if (PART === '4') { await visitors(); return; }
   if (PART === '3') { await licences(); return; }
   const [A, B] = await Promise.all([machine('A', `:${D}`), machine('B', `:${D + 1}`)]);
   step(SERVER ? 'both online through the server' : 'both ready, no server at all');
@@ -155,6 +325,7 @@ async function licences() {
   await A.main.click('[data-tab=home]');
 
   const call = async (from, to, { pw, mode = 'control' } = {}) => {
+    if (await from.main.isVisible('#hometab')) await from.main.click('#hometab');
     await from.main.fill('#peer', to.id);
     if (mode === 'voice') { await from.main.click('[data-mode=video]'); await from.main.check('#voiceonly'); } else await from.main.click(`[data-mode=${mode}]`);
     await from.main.click('#go');
@@ -167,7 +338,7 @@ async function licences() {
   const live = (v) => v.waitForFunction(() => document.getElementById('over').hidden && document.getElementById('video').videoWidth > 0);
   const title = (v, t) => v.waitForFunction((x) => document.getElementById('title').textContent.includes(x), t);
   const accept = async (m, shot) => { const q = await m.page('ask.html'); await q.waitForSelector('#yes:enabled'); if (shot) await q.screenshot({ path: `${shots}/${shot}.png` }); await q.click('#yes'); return m.page('host.html'); };
-  const gone = (m) => until('windows closed', () => m.count() === 1);
+  const gone = (m) => until('windows closed', async () => await m.count() === 1);
 
   let v;
   let h;
@@ -204,7 +375,8 @@ async function licences() {
   const at = (fx, fy) => v.evaluate(([x, y]) => {
     const r = document.getElementById('screen').getBoundingClientRect();
     const k = Math.min(r.width / video.videoWidth, r.height / video.videoHeight);
-    return [r.left + r.width / 2 + (x - 0.5) * video.videoWidth * k, r.top + r.height / 2 + (y - 0.5) * video.videoHeight * k];
+    const o = frameElement.getBoundingClientRect();
+    return [o.left + r.left + r.width / 2 + (x - 0.5) * video.videoWidth * k, o.top + r.top + r.height / 2 + (y - 0.5) * video.videoHeight * k];
   }, [fx, fy]);
   await v.bringToFront();
   await v.mouse.move(...await at(0.25, 0.4));
@@ -337,6 +509,7 @@ async function licences() {
   h = await accept(B);
   await v.waitForSelector('#pick:visible');
   assert.equal(await A.main.getAttribute('[data-mode=control]', 'aria-checked'), 'true');
+  await A.main.click('#hometab');
   await A.main.click('#go');
   await until('old window closed', () => v.isClosed());
   v = await A.page('view.html');
@@ -450,6 +623,7 @@ async function licences() {
   v = await call(A, { id: '999999999' });
   await title(v, 'تعذّر الوصول');
   step('unknown number is reported');
+  await A.main.click('#hometab');
   for (const view of ['grid', 'list', 'strip']) {
     await A.main.click(`[data-view=${view}]`);
     await A.main.waitForSelector(`#recentbox.${view} #recents li`);
@@ -461,8 +635,6 @@ async function licences() {
   await A.main.waitForFunction(() => document.getElementById('recents').textContent.includes('جهاز المحل'));
   await A.main.evaluate(() => { for (const id of ['installbox', 'printbox', 'syscard']) document.getElementById(id).hidden = false; });
   await A.main.screenshot({ path: `${shots}/main-named.png` });
-  await A.main.click('[data-low=guests]');
-  await A.main.screenshot({ path: `${shots}/main-guests.png` });
   console.log('ALL PASSED');
 })().catch((e) => { console.error('FAILED', e); process.exitCode = 1; }).finally(() => {
   for (const p of procs) p.kill();

@@ -1,6 +1,7 @@
 <!doctype html><html lang="ar" dir="rtl" translate="no"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src blob: mediastream:; connect-src 'self'"><title>متصل بك</title><link rel="stylesheet" href="style.css"></head>
 <body><div class="pad"><div class="hosthead"><span class="dot"></span><div class="grow"><h2 id="who"></h2><p class="mute" id="what"></p></div><button class="danger" id="end">قطع الاتصال</button></div>
 <div class="row" id="ctlrow"><label class="check grow"><input type="checkbox" id="control"><span>السماح بالتحكم</span></label><button id="swap" title="اطلب أن تتحكم أنت بالجهاز الآخر">تبديل الأدوار</button></div>
+<p class="notice" id="state" role="status" hidden></p>
 <section class="call" id="call" hidden><p id="calltext" role="status"></p><div class="faces" id="faces" hidden><video id="face" autoplay playsinline></video><video id="self" autoplay muted playsinline></video></div><audio id="voice" autoplay></audio>
 <div class="row" id="ring" hidden><button type="button" class="primary" id="callyes">رد</button><button type="button" class="danger" id="callno">رفض</button></div>
 <div class="row" id="incall" hidden><button type="button" id="mute" aria-pressed="false">كتم الصوت</button><button type="button" id="cam" aria-pressed="false">الكاميرا</button><button type="button" class="danger" id="hang">إنهاء المكالمة</button></div></section>

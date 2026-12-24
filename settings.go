@@ -11,7 +11,12 @@ type perms struct {
 	Control   bool `json:"control"`
 	Clipboard bool `json:"clipboard"`
 	Files     bool `json:"files"`
-	Commands  bool `json:"commands"` // off unless the owner turns it on
+	Commands  bool `json:"commands"` // this and the next ones are off unless the owner turns them on
+	Sound     bool `json:"sound"`    // hearing what this computer plays
+	Record    bool `json:"record"`
+	Restart   bool `json:"restart"`
+	Lock      bool `json:"lock"` // locking the mouse and keyboard here
+	Camera    bool `json:"camera"`
 }
 
 type recent struct {
@@ -40,7 +45,7 @@ type settings struct {
 }
 
 func loadSettings(dir string) *settings {
-	s := &settings{file: filepath.Join(dir, "settings.json"), Perms: perms{Control: true, Clipboard: true, Files: true}}
+	s := &settings{file: filepath.Join(dir, "settings.json"), Perms: perms{Control: true, Clipboard: true, Files: true, Camera: true}}
 	data, err := os.ReadFile(s.file)
 	if err == nil {
 		err = json.Unmarshal(data, s)

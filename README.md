@@ -17,9 +17,16 @@
 - النسخة الأحدث تغلق النسخة الأقدم عند تشغيلها.
 
 ## عدة أجهزة والتراخيص
-- يمكن فتح عدة أجهزة في الوقت نفسه، لكل جهاز نافذة. من دون ترخيص: جلسة واحدة.
+- يمكن فتح عدة أجهزة في الوقت نفسه، لكل جهاز تبويب. من دون ترخيص: جلسة واحدة.
 - الترخيص رمز موقّع لرقم جهاز واحد، ويحدد عدد الجلسات المفتوحة معًا أو يجعلها بلا حد. يعمل من دون خادم، ولا يمكن إلغاؤه بعد إصداره.
 - يصدر المبرمج التراخيص من الإعدادات على الجهاز الذي فيه ملف `BSM-Desk-license.key` (في التنزيلات عند أول تشغيل). هذا الملف سري ولا يوضع في المستودع.
+
+## التبويبات وأذونات الزوار
+- كل جهاز تتصل به يُفتح في تبويب داخل النافذة نفسها. إغلاق النافذة ينهي كل الجلسات.
+- أذونات الزوار: تحكم كامل أو مشاهدة فقط أو اختيار يدوي. الصوت والتسجيل وإعادة التشغيل وقفل الإدخال والأوامر متوقفة حتى تفعّلها.
+- قفل الإدخال يُفتح بالضغط على Esc ثلاث ثوانٍ، أو عند انتهاء الجلسة. لا يشمل النوافذ التي تعمل بصلاحيات المدير.
+- كلمة المرور لمرة واحدة تتغيّر بعد كل دخول وعند كل تشغيل للبرنامج.
+- التسجيل يُحفظ بصيغة webm في التنزيلات، مجلد BSM Desk، على الجهاز الذي يسجّل.
 
 ## وضع السكون
 - خيار «إبقاء هذا الجهاز متاحًا» يمنع السكون التلقائي ما دام البرنامج يعمل.
@@ -35,4 +42,4 @@
 Go is the only requirement: `./build.sh` writes `dist/BSM-Desk.exe`. Set `SERVER=wss://.../` to use another numbers server.
 A folder named `BSM-Desk-data` beside the exe keeps that copy's settings and number separate.
 Numbers server: `cd worker && npx wrangler deploy`.
-Tests: `go test .`, and `test/e2e.js` runs copies on virtual Linux screens (PART=1, 2 or 3; part 3 needs a build with a test key: `-ldflags "-X main.licensePub=..."` and OWNER_KEY).
+Tests: `go test .`, and `test/e2e.js` runs copies on virtual Linux screens (PART=1 to 4; part 3 needs a build with a test key: `-ldflags "-X main.licensePub=..."` and OWNER_KEY).

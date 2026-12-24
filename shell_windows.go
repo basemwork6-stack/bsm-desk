@@ -239,6 +239,31 @@ func (w *nativeWindow) SetFullscreen(on bool) {
 	})
 }
 
+func (w *nativeWindow) Grow(width, height int) {
+	w.do(func() {
+		zoomed, _, _ := user32.NewProc("IsZoomed").Call(w.hwnd)
+		small, _, _ := pIsIconic.Call(w.hwnd)
+		if width == 0 || w.full || zoomed != 0 || small != 0 {
+			return
+		}
+		m, _, _ := pMonitorFromWindow.Call(w.hwnd, 2)
+		mi := monitorInfo{Size: uint32(unsafe.Sizeof(monitorInfo{}))}
+		pGetMonitorInfo.Call(m, uintptr(unsafe.Pointer(&mi)))
+		var r rect
+		pGetWindowRect.Call(w.hwnd, uintptr(unsafe.Pointer(&r)))
+		scale := scaleOf(w.hwnd)
+		wide := min(max(r.R-r.L, int32(float64(width)*scale)), mi.Work.R-mi.Work.L)
+		high := min(max(r.B-r.T, int32(float64(height)*scale)), mi.Work.B-mi.Work.T)
+		if wide <= r.R-r.L && high <= r.B-r.T {
+			return
+		}
+		// Around the same middle, but all of it on the screen
+		x := max(mi.Work.L, min(r.L-(wide-(r.R-r.L))/2, mi.Work.R-wide))
+		y := max(mi.Work.T, min(r.T-(high-(r.B-r.T))/2, mi.Work.B-high))
+		pSetWindowPos.Call(w.hwnd, 0, uintptr(x), uintptr(y), uintptr(wide), uintptr(high), 0x0014)
+	})
+}
+
 func scaleOf(hwnd uintptr) float64 {
 	if pGetDpiForWindow.Find() != nil {
 		return 1
@@ -275,6 +300,9 @@ var pageProc = windows.NewCallback(func(hwnd, msg, wp, lp uintptr) uintptr {
 			if w.opts.KeepOnClose && !theApp.quitting {
 				pShowWindow.Call(hwnd, 0)
 				trayHint()
+				if w.opts.OnHide != nil {
+					w.opts.OnHide()
+				}
 				return 0
 			}
 			w.destroy()

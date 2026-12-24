@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	version    = "2.5.0"
+	version    = "2.6.0"
 	askTimeout = 60 * time.Second
 	maxClip    = 60000
 
@@ -38,6 +38,7 @@ type window interface {
 	Show()
 	Close()
 	SetFullscreen(on bool)
+	Grow(width, height int) // makes the window at least this large
 }
 
 type windowOptions struct {
@@ -46,6 +47,7 @@ type windowOptions struct {
 	Corner        bool // bottom corner of the screen
 	OnTop, Fixed  bool
 	Hidden        bool
+	OnHide        func()
 	KeepOnClose   bool // closing only hides it
 	URL           string
 	OnClosed      func()
@@ -71,6 +73,8 @@ type session struct {
 	clipOn   bool
 	files    *receiver
 	console  *console
+	rec      *os.File // the recording being written
+	locked   bool     // the visitor locked the input here
 	focused  time.Time
 	doc      string // the document this window prints or sends to print
 }
@@ -95,7 +99,10 @@ type app struct {
 	main      *session
 	incoming  *session
 	views     map[*session]bool
+	tabs      map[int]*tab
+	lastTab   int
 	grants    map[string]grant
+	once      string // password for one visitor
 	fails     int
 	lockUntil time.Time
 	input     *injector
@@ -108,7 +115,7 @@ type app struct {
 }
 
 func newApp(dataDir, downloads string) (*app, error) {
-	a := &app{jobs: make(chan func(), 256), views: map[*session]bool{}, grants: map[string]grant{}, input: newInjector(), downloads: downloads}
+	a := &app{jobs: make(chan func(), 256), views: map[*session]bool{}, tabs: map[int]*tab{}, grants: map[string]grant{}, input: newInjector(), downloads: downloads}
 	a.set = loadSettings(dataDir)
 	var err error
 	if a.keys, err = a.set.loadKey(); err != nil {
@@ -118,6 +125,7 @@ func newApp(dataDir, downloads string) (*app, error) {
 		return nil, err
 	}
 	a.loadOwnerKey()
+	a.once = newOnce()
 	if a.web, err = startWeb(a); err != nil {
 		return nil, err
 	}
@@ -207,7 +215,7 @@ func (a *app) state() map[string]any {
 		"hasPassword": a.set.PasswordHash != "", "askWithPassword": a.set.AskWithPassword, "perms": a.set.Perms,
 		"autostart": a.set.Autostart, "view": a.set.View, "keepAwake": a.set.KeepAwake,
 		"system": systemState(), "recents": a.set.Recents, "server": a.set.Server, "version": version,
-		"license": a.licenseState(),
+		"license": a.licenseState(), "once": a.once,
 	}
 }
 
@@ -238,6 +246,7 @@ func (a *app) open(s *session, o windowOptions) {
 	o.OnClosed = func() {
 		a.post(func() {
 			a.tokens.Delete(s.token)
+			s.endRecord()
 			s.win = nil
 			a.cleanup(s)
 			if closed != nil {
@@ -245,7 +254,11 @@ func (a *app) open(s *session, o windowOptions) {
 			}
 		})
 	}
-	s.win = openWindow(o)
+	if s.kind == "view" {
+		s.win = a.openTab(o)
+	} else {
+		s.win = openWindow(o)
+	}
 }
 
 func (a *app) cleanup(s *session) {
@@ -271,7 +284,8 @@ func (a *app) showMain() {
 		return
 	}
 	a.main = &session{kind: "main"}
-	a.open(a.main, windowOptions{File: "main.html", Title: "BSM Desk", Width: 980, Height: 700, KeepOnClose: true})
+	a.open(a.main, windowOptions{File: "main.html", Title: "BSM Desk", Width: 980, Height: 800, KeepOnClose: true,
+		OnHide: func() { a.post(a.closeTabs) }, OnClosed: a.closeTabs})
 }
 
 func (a *app) quit() {
@@ -329,7 +343,8 @@ var modes = map[string]bool{"control": true, "voice": true, "video": true, "file
 // within leaves only what this kind of session can use.
 func (p perms) within(mode string) perms {
 	screen := mode == "control"
-	return perms{Control: p.Control && screen, Clipboard: p.Clipboard && screen, Files: p.Files, Commands: p.Commands && mode == "commands"}
+	return perms{Control: p.Control && screen, Clipboard: p.Clipboard && screen, Files: p.Files, Commands: p.Commands && mode == "commands",
+		Sound: p.Sound && screen, Record: p.Record && screen, Restart: p.Restart && screen, Lock: p.Lock && p.Control && screen, Camera: p.Camera}
 }
 
 func (a *app) onConnect(l *link, m message, checking *bool) {
@@ -359,10 +374,6 @@ func (a *app) onConnect(l *link, m message, checking *bool) {
 		a.ask(s)
 		return
 	}
-	if a.set.PasswordHash == "" {
-		reply("nopass")
-		return
-	}
 	if time.Now().Before(a.lockUntil) {
 		reply("locked")
 		return
@@ -372,9 +383,9 @@ func (a *app) onConnect(l *link, m message, checking *bool) {
 		a.fails, a.lockUntil = 0, time.Now().Add(5*time.Minute)
 	}
 	*checking = true
-	stored := a.set.PasswordHash
+	stored, once := a.set.PasswordHash, a.isOnce(pw)
 	go func() {
-		ok := checkPassword(pw, stored)
+		ok := once || checkPassword(pw, stored)
 		a.post(func() {
 			*checking = false
 			switch {
@@ -384,6 +395,9 @@ func (a *app) onConnect(l *link, m message, checking *bool) {
 			case a.incoming != nil:
 				reply("busy")
 			default:
+				if once {
+					a.once = newOnce()
+				}
 				a.fails, a.lockUntil = 0, time.Time{}
 				if a.set.AskWithPassword {
 					a.ask(s)
@@ -405,7 +419,7 @@ func (a *app) ask(s *session) {
 		}
 	}
 	s.timer = time.AfterFunc(askTimeout, func() { a.post(decline) })
-	a.open(s, windowOptions{File: "ask.html", Title: "طلب اتصال", Width: 440, Height: 440, Corner: true, OnTop: true, Fixed: true, OnClosed: decline})
+	a.open(s, windowOptions{File: "ask.html", Title: "طلب اتصال", Width: 440, Height: 560, Corner: true, OnTop: true, Fixed: true, OnClosed: decline})
 	s.link.Send(message{"type": "status", "status": "waiting"})
 	a.refresh()
 }
@@ -439,6 +453,7 @@ func (a *app) endIncoming() {
 		s.timer.Stop()
 	}
 	if s.accepted {
+		a.setLock(s, false)
 		a.input.releaseAll()
 	}
 	a.cleanup(s)
@@ -478,17 +493,9 @@ func (a *app) connectTo(peerID, mode, token string) string {
 	}
 	s := &session{kind: "view", peerID: peerID, mode: mode, grant: token, focused: time.Now()}
 	a.views[s] = true
-	title := peerID
-	for _, r := range a.set.Recents { // to tell several open devices apart
-		if name := cmp.Or(r.Label, r.Name); r.ID == peerID && name != "" {
-			title = name + " " + peerID
-		}
-	}
-	o := windowOptions{File: "view.html", Title: title + " – BSM Desk", Width: 1180, Height: 760}
-	if mode == "commands" {
-		o.Width, o.Height = 900, 620
-	} else if mode != "control" {
-		o.Width, o.Height = 460, 680
+	o := windowOptions{File: "view.html", Title: a.nameOf(peerID)}
+	if mode == "control" {
+		o.Width, o.Height = 1180, 800
 	}
 	o.OnClosed = func() {
 		delete(a.views, s)
@@ -498,6 +505,16 @@ func (a *app) connectTo(peerID, mode, token string) string {
 	}
 	a.open(s, o)
 	return ""
+}
+
+// nameOf is what a device is called here, or its number.
+func (a *app) nameOf(peerID string) string {
+	for _, r := range a.set.Recents {
+		if r.ID == peerID {
+			return cmp.Or(r.Label, r.Name, peerID)
+		}
+	}
+	return peerID
 }
 
 func (a *app) dial(s *session, password string) {
@@ -546,6 +563,9 @@ func (a *app) dial(s *session, password string) {
 			a.set.Recents = list
 			a.set.save()
 			a.refresh()
+			if t, ok := s.win.(*tab); ok {
+				t.Rename(a.nameOf(s.peerID))
+			}
 		}
 		s.push("signal", m)
 	}
@@ -638,6 +658,7 @@ func init() {
 			code, problem := a.issue(x.str(0), x.str(1), n)
 			return map[string]string{"code": code, "problem": problem}, nil
 		}},
+		"main:once": {"main", func(a *app, s *session, x args) (any, error) { a.once = newOnce(); a.refresh(); return nil, nil }},
 		"main:mail": {"main", func(a *app, s *session, x args) (any, error) { return nil, openMail(supportMail) }},
 		"main:logs": {"main", func(a *app, s *session, x args) (any, error) { return nil, openFolder(filepath.Dir(a.set.file)) }},
 		"main:copy": {"main", func(a *app, s *session, x args) (any, error) { a.clips.write(x.str(0)); return nil, nil }},
@@ -780,8 +801,22 @@ func init() {
 			}
 			return nil, nil
 		}},
-		"session:dial":  {"view", func(a *app, s *session, x args) (any, error) { a.dial(s, x.str(0)); return nil, nil }},
-		"session:end":   {"host view", func(a *app, s *session, x args) (any, error) { s.win.Close(); return nil, nil }},
+		"session:dial": {"view", func(a *app, s *session, x args) (any, error) { a.dial(s, x.str(0)); return nil, nil }},
+		"session:end":  {"host view", func(a *app, s *session, x args) (any, error) { s.win.Close(); return nil, nil }},
+		"tab:close": {"main", func(a *app, s *session, x args) (any, error) {
+			var id int
+			x.get(0, &id)
+			if t := a.tabs[id]; t != nil {
+				t.Close()
+			}
+			return nil, nil
+		}},
+		"session:attention": {"view", func(a *app, s *session, x args) (any, error) {
+			if t, ok := s.win.(*tab); ok {
+				a.main.push("tab-mark", t.id)
+			}
+			return nil, nil
+		}},
 		"session:focus": {"view", func(a *app, s *session, x args) (any, error) { s.focused = time.Now(); return nil, nil }},
 		"session:wake":  {"view", func(a *app, s *session, x args) (any, error) { go wake(a.macsOf(s.peerID)); return nil, nil }},
 		"session:hangup": {"view", func(a *app, s *session, x args) (any, error) {
@@ -831,6 +866,9 @@ func init() {
 			if !p.Control {
 				a.input.releaseAll()
 			}
+			if s.locked && !s.perms.Lock {
+				a.setLock(s, false)
+			}
 			return s.perms, nil
 		}},
 		"host:input": {"host", func(a *app, s *session, x args) (any, error) {
@@ -857,6 +895,24 @@ func init() {
 			}
 			return nil, s.console.run(strings.NewReplacer("\r", "", "\n", "").Replace(t))
 		}},
+		"host:lock": {"host", func(a *app, s *session, x args) (any, error) {
+			var on bool
+			x.get(0, &on)
+			if a.incoming != s || !s.accepted || on && !s.perms.Lock {
+				return s.locked, nil
+			}
+			a.setLock(s, on)
+			return s.locked, nil
+		}},
+		"host:restart": {"host", func(a *app, s *session, x args) (any, error) {
+			if a.incoming != s || !s.accepted || !s.perms.Restart {
+				return nil, errNotAllowed
+			}
+			log.Print("restart asked for by ", s.peerID)
+			return nil, restartComputer()
+		}},
+		"rec:begin": {"view", func(a *app, s *session, x args) (any, error) { return a.beginRecord(s) }},
+		"rec:end":   {"view", func(a *app, s *session, x args) (any, error) { s.endRecord(); return nil, nil }},
 		"host:output-ok": {"host", func(a *app, s *session, x args) (any, error) {
 			if s.console != nil {
 				s.console.took()
@@ -931,6 +987,21 @@ func init() {
 			return nil, nil
 		}},
 	}
+}
+
+// setLock locks this computer's own mouse and keyboard, or opens them again.
+func (a *app) setLock(s *session, on bool) {
+	if on == s.locked {
+		return
+	}
+	if !on {
+		s.locked = false
+		unlockInput(false)
+	} else {
+		s.locked = lockInput(func() { a.post(func() { s.locked = false; s.push("locked", false) }) })
+	}
+	log.Print("input here locked: ", s.locked)
+	s.push("locked", s.locked)
 }
 
 // watchCursor tells the other side which shape the pointer has here, and

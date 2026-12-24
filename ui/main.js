@@ -14,10 +14,64 @@ const HINTS = {
 };
 
 function tab(name) {
+  showWin(null);
   for (const b of document.querySelectorAll('[data-tab]')) b.hidden = b.dataset.tab === name;
   $('home').hidden = name !== 'home';
   $('prefs').hidden = name !== 'prefs';
 }
+
+// ---- open devices, one tab each ----
+const wins = new Map();
+let current = null;
+function showWin(id) {
+  current = wins.has(id) ? id : null;
+  document.body.classList.toggle('session', current !== null);
+  $('frames').hidden = wins.size === 0;
+  $('hometab').hidden = wins.size === 0;
+  $('hometab').setAttribute('aria-selected', current === null);
+  for (const [key, w] of wins) {
+    const on = key === current;
+    w.frame.classList.toggle('on', on);
+    w.frame.inert = !on;
+    w.button.setAttribute('aria-selected', on);
+    if (on) { w.button.classList.remove('news'); w.button.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
+  }
+  if (current !== null) wins.get(current).frame.contentWindow.focus();
+  else window.focus();
+}
+desk.on('tab-open', ({ id, url, title }) => {
+  const box = document.createElement('div');
+  box.className = 'win';
+  const button = document.createElement('button');
+  button.setAttribute('role', 'tab');
+  button.dir = 'auto';
+  button.textContent = button.title = title;
+  button.addEventListener('click', () => showWin(id));
+  box.append(button, iconButton('x', 'إنهاء الجلسة', () => desk.call('tab:close', id)));
+  const frame = document.createElement('iframe');
+  frame.allow = 'camera; microphone; fullscreen; keyboard-lock';
+  frame.title = title;
+  frame.src = url;
+  wins.set(id, { box, button, frame });
+  $('wins').append(box);
+  $('frames').append(frame);
+  frame.addEventListener('load', () => { if (current === id) frame.contentWindow.focus(); });
+  showWin(id);
+});
+desk.on('tab-show', showWin);
+desk.on('tab-title', ({ id, title }) => { const w = wins.get(id); if (w) w.button.textContent = w.button.title = w.frame.title = title; });
+desk.on('tab-mark', (id) => { if (id !== current) wins.get(id)?.button.classList.add('news'); });
+desk.on('tab-close', (id) => {
+  const w = wins.get(id);
+  if (!w) return;
+  const keys = [...wins.keys()];
+  const next = keys[keys.indexOf(id) + 1] ?? keys[keys.indexOf(id) - 1] ?? null;
+  wins.delete(id);
+  w.box.remove();
+  w.frame.remove();
+  showWin(current === id ? next : current);
+});
+$('hometab').addEventListener('click', () => tab('home'));
 
 function icon(name) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -94,6 +148,41 @@ function rename(r, li) {
   input.select();
 }
 
+// ---- what visitors may do ----
+const permBoxes = [...document.querySelectorAll('[data-perm]')];
+let open = false; // the lock against changes by accident
+let manual = false;
+function renderPerms() {
+  for (const c of permBoxes) c.checked = st.perms[c.dataset.perm];
+  const on = permBoxes.filter((c) => c.checked).length;
+  const preset = manual ? 'manual' : on === permBoxes.length ? 'full' : on === 0 ? 'view' : 'manual';
+  for (const b of document.querySelectorAll('[data-preset]')) { b.setAttribute('aria-checked', b.dataset.preset === preset); b.disabled = !open; }
+  for (const c of permBoxes) c.disabled = !open;
+  $('unlock').setAttribute('aria-pressed', open);
+  $('unlock').lastElementChild.textContent = open ? 'قفل التعديل' : 'فتح القفل للتعديل';
+  $('permhint').textContent = {
+    full: 'يشمل تنفيذ الأوامر وإعادة التشغيل. من يدخل بكلمة المرور يستطيع ذلك من دون سؤالك.',
+    view: 'يرى الزائر شاشتك فقط، ولا يستطيع تغيير شيء.',
+    manual: 'هذه الأذونات تُطبّق على من يدخل بكلمة المرور، ويمكنك تغييرها عند كل طلب تراه.',
+  }[preset];
+}
+function setPerms(p) { st.perms = p; renderPerms(); desk.call('main:set', { perms: p }); }
+for (const b of document.querySelectorAll('[data-preset]')) {
+  b.addEventListener('click', () => {
+    manual = b.dataset.preset === 'manual';
+    if (manual) renderPerms();
+    else setPerms(Object.fromEntries(permBoxes.map((c) => [c.dataset.perm, b.dataset.preset === 'full'])));
+  });
+}
+for (const c of permBoxes) c.addEventListener('change', () => { manual = false; setPerms(Object.fromEntries(permBoxes.map((x) => [x.dataset.perm, x.checked]))); });
+$('unlock').addEventListener('click', () => { open = !open; renderPerms(); });
+$('newonce').addEventListener('click', () => desk.call('main:once'));
+$('copyonce').addEventListener('click', async () => {
+  await desk.call('main:copy', st.once);
+  $('copyonce').textContent = 'تم النسخ';
+  setTimeout(() => { $('copyonce').textContent = 'نسخ'; }, 1500);
+});
+
 const sessionsText = (n) => n === 0 ? 'بلا حد' : n === 1 ? 'جلسة واحدة' : n === 2 ? 'جلستان' : n <= 10 ? `${n} جلسات` : `${n} جلسة`;
 
 function renderLicense(l) {
@@ -144,7 +233,8 @@ function render(s) {
   $('pwstate').textContent = s.hasPassword ? 'كلمة المرور مفعّلة.' : 'لا توجد كلمة مرور، وكل اتصال يحتاج إلى موافقتك.';
   $('pwclear').hidden = !s.hasPassword;
   $('askpw').checked = s.askWithPassword;
-  for (const c of document.querySelectorAll('[data-perm]')) c.checked = s.perms[c.dataset.perm];
+  $('once').textContent = s.once;
+  renderPerms();
   $('autostart').checked = s.autostart;
   $('keepawake').checked = s.keepAwake;
   renderLicense(s.license);
@@ -160,6 +250,8 @@ for (const b of document.querySelectorAll('[data-low]')) {
     for (const x of document.querySelectorAll('[data-low]')) x.setAttribute('aria-selected', x === b);
     $('recentbox').hidden = $('styles').hidden = b.dataset.low !== 'recent';
     $('guests').hidden = b.dataset.low !== 'guests';
+    open = false;
+    renderPerms();
     fold(false);
   });
 }
@@ -236,9 +328,6 @@ $('issueform').addEventListener('submit', async (e) => {
   $('custname').value = $('custid').value = '';
 });
 $('name').addEventListener('change', () => desk.call('main:set', { name: $('name').value }));
-for (const c of document.querySelectorAll('[data-perm]')) {
-  c.addEventListener('change', () => desk.call('main:set', { perms: Object.fromEntries([...document.querySelectorAll('[data-perm]')].map((x) => [x.dataset.perm, x.checked])) }));
-}
 setMode('control');
 desk.on('state', render);
 desk.call('main:state').then(render);

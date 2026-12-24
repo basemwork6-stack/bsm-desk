@@ -2,8 +2,13 @@
 <body><div class="pad"><h2 id="title"></h2><div><div class="bigid num" id="id"></div><p id="name"></p></div>
 <p class="mute">وافق فقط إذا كنت تعرف صاحب هذا الرقم وتتوقع اتصاله.</p>
 <p class="notice" id="cmdnote" hidden>الأوامر تعمل <span id="rights">بصلاحيات حسابك</span> على هذا الجهاز، ويمكنها تعديل ملفاتك أو حذفها. ستظهر لك كل الأوامر التي تُنفّذ.</p>
-<div><label class="check only-control"><input type="checkbox" data-perm="control"><span>التحكم بالفأرة ولوحة المفاتيح</span></label>
+<div class="askperms"><label class="check only-control"><input type="checkbox" data-perm="control"><span>التحكم بالفأرة ولوحة المفاتيح</span></label>
 <label class="check"><input type="checkbox" data-perm="files"><span>إرسال الملفات إلى هذا الجهاز</span></label>
-<label class="check only-control"><input type="checkbox" data-perm="clipboard"><span>مشاركة النص المنسوخ</span></label></div>
+<label class="check only-control"><input type="checkbox" data-perm="clipboard"><span>مشاركة النص المنسوخ</span></label>
+<label class="check only-control"><input type="checkbox" data-perm="sound"><span>سماع صوت هذا الجهاز</span></label>
+<label class="check only-control"><input type="checkbox" data-perm="record"><span>تسجيل الجلسة</span></label>
+<label class="check only-control"><input type="checkbox" data-perm="restart"><span>إعادة تشغيل الجهاز</span></label>
+<label class="check only-control"><input type="checkbox" data-perm="lock"><span>قفل الماوس ولوحة المفاتيح عندك</span></label>
+<label class="check"><input type="checkbox" data-perm="camera"><span>فتح كاميرتك في المكالمات</span></label></div>
 <div class="actions"><button id="no">رفض <span class="num" id="left"></span></button><button class="primary" id="yes" disabled>موافقة</button></div></div>
 <script src="bridge.js"></script><script src="ask.js"></script></body></html>
