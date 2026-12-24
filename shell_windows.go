@@ -384,9 +384,7 @@ func (w *nativeWindow) run() {
 		var ratio float64
 		if n, _ := fmt.Sscanf(s, "ratio %g", &ratio); n == 1 {
 			w.onRatio(ratio)
-			return
 		}
-		o.OnCall(s)
 	}
 	c.ProcessFailedCallback = func(_ *edge.ICoreWebView2, args *edge.ICoreWebView2ProcessFailedEventArgs) {
 		kind, _ := args.GetProcessFailedKind()

@@ -1,4 +1,4 @@
-:root { color-scheme:light; --bg:#f8f6fd; --card:#fff; --ink:#2a1a47; --mute:#675d7c; --line:#ddd3ee; --navy:#47217f; --brand:#6d28d9; --brand-ink:#fff; --soft:#eee6fc; --accent:#c026d3; --ok:#12805c; --bad:#b71c1c; --warn-bg:#fff4dc; --warn:#7a4d00; }
+:root { color-scheme:light; --bg:#f8f6fd; --card:#fff; --ink:#2a1a47; --mute:#675d7c; --line:#ddd3ee; --navy:#33106b; --brand:#4c1d95; --brand-ink:#fff; --soft:#e6dcf7; --accent:#86198f; --ok:#12805c; --bad:#b71c1c; --warn-bg:#fff4dc; --warn:#7a4d00; }
 * { box-sizing:border-box; }
 html,body { height:100%; }
 body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.6 "Segoe UI",Tahoma,"Noto Sans Arabic",sans-serif; }

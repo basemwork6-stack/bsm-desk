@@ -60,6 +60,10 @@ func startWeb(a *app) (*webServer, error) {
 			json.NewEncoder(rw).Encode(got)
 			return
 		}
+		if rest == "bus" {
+			a.serveBus(rw, r, v.(*session))
+			return
+		}
 		if rest == "doc" {
 			var path string
 			done := make(chan struct{})

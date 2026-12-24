@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	version    = "2.3.0"
+	version    = "2.4.0"
 	askTimeout = 60 * time.Second
 	maxClip    = 60000
 )
@@ -44,7 +44,6 @@ type windowOptions struct {
 	Hidden        bool
 	KeepOnClose   bool // closing only hides it
 	URL           string
-	OnCall        func(raw string)
 	OnClosed      func()
 }
 
@@ -52,6 +51,7 @@ type windowOptions struct {
 type session struct {
 	kind     string // main, ask, host, view
 	win      window
+	bus      bus
 	token    string
 	peerID   string
 	name     string
@@ -214,20 +214,17 @@ func (a *app) refresh() {
 	shellTooltip(tip)
 }
 
-func jsValue(v any) string { b, _ := json.Marshal(v); return string(b) }
-
 func (s *session) push(event string, data any) {
 	if s.win != nil {
-		s.win.Eval("window.__event(" + jsValue(event) + "," + jsValue(data) + ")")
+		s.bus.push(event, data)
 	}
 }
 
-// open creates the session's window; its page talks back through dispatch.
+// open creates the session's window; its page talks back through its bus.
 func (a *app) open(s *session, o windowOptions) {
 	s.token = randomHex(24)
 	a.tokens.Store(s.token, s)
 	o.URL = a.web.url(s.token, o.File)
-	o.OnCall = func(raw string) { a.post(func() { a.dispatch(s, raw) }) }
 	closed := o.OnClosed
 	o.OnClosed = func() {
 		a.post(func() {
@@ -457,6 +454,11 @@ func (a *app) connectTo(peerID, mode, token string) string {
 		}
 		if s.link != nil && s.link.isClosed() {
 			s.win.Close()
+		} else if s.mode != mode {
+			// Another kind of session: end this one, as the other side takes one at a time
+			s.win.Close()
+			time.AfterFunc(900*time.Millisecond, func() { a.post(func() { a.connectTo(peerID, mode, token) }) })
+			return ""
 		} else {
 			s.win.Show()
 			return ""
@@ -554,13 +556,13 @@ type handler struct {
 
 var errNotAllowed = errors.New("not allowed")
 
-func (a *app) dispatch(s *session, raw string) {
+func (a *app) dispatch(s *session, raw []byte, reply func(any)) {
 	var c struct {
 		ID   int    `json:"id"`
 		Name string `json:"name"`
 		Args args   `json:"args"`
 	}
-	if json.Unmarshal([]byte(raw), &c) != nil || s.win == nil {
+	if json.Unmarshal(raw, &c) != nil || s.win == nil {
 		return
 	}
 	h, ok := handlers[c.Name]
@@ -573,9 +575,9 @@ func (a *app) dispatch(s *session, raw string) {
 		return
 	}
 	if err != nil {
-		s.win.Eval("window.__reply(" + jsValue(c.ID) + ",false," + jsValue(err.Error()) + ")")
+		reply(map[string]any{"r": c.ID, "ok": false, "v": err.Error()})
 	} else {
-		s.win.Eval("window.__reply(" + jsValue(c.ID) + ",true," + jsValue(v) + ")")
+		reply(map[string]any{"r": c.ID, "ok": true, "v": v})
 	}
 }
 
@@ -825,7 +827,11 @@ func init() {
 			}
 			size := int64(-1)
 			x.get(2, &size)
-			return s.files.begin(x.str(0), x.str(1), size)
+			name, err := s.files.begin(x.str(0), x.str(1), size)
+			if err != nil {
+				log.Print("receiving a file: ", err)
+			}
+			return name, err
 		}},
 		"file:end": {"host view", func(a *app, s *session, x args) (any, error) {
 			if s.files == nil {
@@ -884,7 +890,7 @@ func (a *app) watchCursor(h *session) {
 		done := make(chan bool)
 		a.post(func() {
 			live := a.incoming == h
-			if got := [4]int{min(a.input.moves, 1), min(a.input.clicks, 3), min(a.input.keyed, 1), min(a.input.ignored, 15)}; live && got != told {
+			if got := [4]int{min(a.input.moves, 1), min(a.input.clicks, 3), min(a.input.keyed, 1), a.input.ignored / 15}; live && got != told {
 				told = got
 				h.push("arrived", map[string]any{"moves": a.input.moves, "clicks": a.input.clicks, "keys": a.input.keyed, "ignored": a.input.ignored, "refused": a.input.backend.refused(), "admin": elevated()})
 			}

@@ -44,7 +44,10 @@ function setMode(m) {
   $('voicerow').hidden = m !== 'video';
 }
 
-async function connect(id, how) { $('dialerr').textContent = await desk.call('main:connect', id, how); }
+async function connect(id, how) {
+  $('dialerr').textContent = await desk.call('main:connect', id, how);
+  if (!$('dialerr').textContent) setMode('control'); // the next connection starts from the usual kind again
+}
 
 function tile(r) {
   const li = document.createElement('li');
@@ -104,6 +107,7 @@ function render(s) {
   if (!editing) $('recents').replaceChildren(...s.recents.map(tile));
   $('myname').textContent = s.name;
   $('installbox').hidden = !s.system.windows || s.system.installed;
+  $('printbox').hidden = !s.system.windows || s.system.printer;
   $('syscard').hidden = !s.system.windows;
   $('printerstate').textContent = s.system.printer ? 'الطابعة مضافة' : '';
   $('adminstate').textContent = s.system.admin ? 'يعمل الآن كمسؤول' : '';
@@ -151,7 +155,7 @@ $('install').addEventListener('click', async () => {
   $('installtext').textContent = await desk.call('main:install') || 'تم التثبيت. يُفتح البرنامج المثبّت الآن.';
   $('install').disabled = false;
 });
-$('printer').addEventListener('click', () => desk.call('main:printer'));
+for (const id of ['printer', 'addprinter']) $(id).addEventListener('click', () => desk.call('main:printer'));
 $('admin').addEventListener('click', () => desk.call('main:admin'));
 window.addEventListener('focus', () => desk.call('main:state').then(render));
 $('folder').addEventListener('click', () => desk.call('main:folder'));

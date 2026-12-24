@@ -68,8 +68,8 @@ func runShell(dir string, hidden, replace bool) {
 	in.Buffer(nil, 4<<20)
 	for in.Scan() {
 		var m struct {
-			Op, Raw string
-			ID      int
+			Op string
+			ID int
 		}
 		json.Unmarshal(in.Bytes(), &m)
 		winMu.Lock()
@@ -78,9 +78,7 @@ func runShell(dir string, hidden, replace bool) {
 		if w == nil {
 			continue
 		}
-		if m.Op == "call" {
-			w.o.OnCall(m.Raw)
-		} else if m.Op == "closed" {
+		if m.Op == "closed" {
 			w.o.OnClosed()
 		}
 	}

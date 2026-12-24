@@ -145,7 +145,9 @@ class Peer extends EventTarget {
     });
     await f.slice(0, 1).arrayBuffer(); // fails early for folders and unreadable files
     this.fileMsg({ f: 'offer', id, name: f.name, size: f.size, print: job.print });
+    const late = setTimeout(() => { job.stop ||= 'لم يرد الجهاز الآخر على الملف. أعد الاتصال ثم أرسله من جديد'; job.wake?.(); }, 20000);
     await until(() => job.ready);
+    clearTimeout(late);
     let sent = 0;
     while (sent < f.size && !job.stop) {
       const block = await f.slice(sent, sent + CHUNK * 16).arrayBuffer();
@@ -191,11 +193,11 @@ class Peer extends EventTarget {
         me.ui.cancel.addEventListener('click', () => this.refuse(me, 'أُلغي الاستلام'));
         this.fileMsg({ f: 'ready', id: m.id });
         this.emit('activity');
-      } catch { this.fileMsg({ f: 'no', id: m.id }); }
+      } catch (e) { this.fileMsg({ f: 'no', id: m.id, why: e.message }); }
     } else if (m.f === 'ready' && job) { job.ready = true; job.wake?.(); }
     else if (m.f === 'ack' && job) { job.acked = m.n; job.ui.progress(m.n); job.wake?.(); }
     else if (m.f === 'done' && job) { job.done = true; job.wake?.(); }
-    else if (m.f === 'no' && job) { job.stop = 'الجهاز الآخر لا يقبل هذا الملف'; job.wake?.(); }
+    else if (m.f === 'no' && job) { job.stop = !m.why || m.why === 'not allowed' ? 'استقبال الملفات غير مسموح على الجهاز الآخر' : `لم يستطع الجهاز الآخر حفظ الملف: ${m.why}`; job.wake?.(); }
     else if (m.f === 'end' && r) {
       this.incoming = null;
       try { 

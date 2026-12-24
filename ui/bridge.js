@@ -1,19 +1,29 @@
 'use strict';
-// window.desk: how the pages talk to the program around them.
+// window.desk: how the pages talk to the program around them. Everything goes
+// over a socket and not through the window, see bus.go.
 (() => {
   const waiting = new Map();
   const listeners = new Map();
   const early = [];
+  const unsent = [];
   let last = 0;
-  const post = window.chrome?.webview ? (s) => window.chrome.webview.postMessage(s) : (s) => window.__post(s);
-  window.__reply = (id, ok, value) => {
-    const w = waiting.get(id);
-    waiting.delete(id);
-    if (ok) w?.resolve(value); else w?.reject(new Error(value));
-  };
-  window.__event = (name, data) => { const f = listeners.get(name); if (f) f(data); else early.push([name, data]); };
+  let socket;
+  const post = (s) => { if (socket.readyState === WebSocket.OPEN) socket.send(s); else unsent.push(s); };
+  function open() {
+    socket = new WebSocket(new URL('bus', location.href.replace(/^http/, 'ws')));
+    socket.onopen = () => { for (const s of unsent.splice(0)) socket.send(s); };
+    socket.onmessage = ({ data }) => {
+      const m = JSON.parse(data);
+      if (m.e) { const f = listeners.get(m.e); if (f) f(m.d); else early.push([m.e, m.d]); return; }
+      const w = waiting.get(m.r);
+      waiting.delete(m.r);
+      if (m.ok) w?.resolve(m.v ?? null); else w?.reject(new Error(m.v));
+    };
+    socket.onclose = () => setTimeout(open, 300);
+  }
+  open();
   // The program compares this with the screen's scale and corrects the zoom
-  window.__ratio = () => { if (window.chrome?.webview) post(`ratio ${window.devicePixelRatio}`); };
+  window.__ratio = () => window.chrome?.webview?.postMessage(`ratio ${window.devicePixelRatio}`);
   window.desk = {
     call: (name, ...args) => new Promise((resolve, reject) => {
       const id = ++last;

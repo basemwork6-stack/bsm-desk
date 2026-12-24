@@ -106,7 +106,7 @@ function start() {
 
 desk.on('signal', (m) => {
   if (m.type === 'status') {
-    if (m.status === 'accepted') { $('who').textContent = m.name || info.peerId; perms = m.perms; if (m.version !== info.version) older = m.version || 'أقدم من 2.2'; start(); }
+    if (m.status === 'accepted') { $('who').textContent = (m.name || info.peerId) + (info.mode === 'commands' ? ' · نافذة الأوامر' : ''); perms = m.perms; if (m.version !== info.version) older = m.version || 'أقدم من 2.2'; start(); }
     else if (m.status === 'badpass' || m.status === 'nopass') { mode = 'dial'; overlay(...STATUS[m.status], { pw: true, go: 'اتصال' }); $('pw').select(); }
     else if (STATUS[m.status]) { mode = 'again'; overlay(...STATUS[m.status], m.status === 'waiting' ? {} : { go: 'محاولة أخرى' }); }
   } else if (m.type === 'closed') finish(m.reason);

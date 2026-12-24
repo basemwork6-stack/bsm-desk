@@ -57,7 +57,6 @@ async function machine(name, display) {
         const p = await ctx.newPage();
         p.file = m.file;
         if (!process.env.REAL_SCREEN) await p.setViewportSize({ width: m.w, height: m.h });
-        await p.exposeFunction('__post', (raw) => tell({ op: 'call', id: m.id, raw }));
         p.on('close', () => { pages.delete(m.id); tell({ op: 'closed', id: m.id }); });
         p.on('pageerror', (e) => console.log(`[${name} ${m.file}]`, e.message));
         if (process.env.DEBUG) p.on('console', (c) => console.log(`[${name} ${m.file}]`, c.text()));
@@ -269,6 +268,22 @@ const sh = (m, cmd, ...a) => execFileSync(cmd, a, { env: m.env, input: m.input }
   await gone(A); await gone(B);
   step('files from the first screen');
 
+  // asking for another kind of session replaces the open one
+  v = await call(A, B, { mode: 'files' });
+  h = await accept(B);
+  await v.waitForSelector('#pick:visible');
+  assert.equal(await A.main.getAttribute('[data-mode=control]', 'aria-checked'), 'true');
+  await A.main.click('#go');
+  await until('old window closed', () => v.isClosed());
+  v = await A.page('view.html');
+  await v.waitForSelector('#go:visible');
+  await v.click('#go');
+  h = await accept(B);
+  await live(v);
+  await v.click('#end');
+  await gone(A); await gone(B);
+  step('back to control after another kind of session');
+
   // printing: the paper window opens on the other side, both ways
   v = await call(A, B, { mode: 'files' });
   h = await accept(B);
@@ -364,7 +379,7 @@ const sh = (m, cmd, ...a) => execFileSync(cmd, a, { env: m.env, input: m.input }
   await A.main.fill('#recents input', 'جهاز المحل');
   await A.main.press('#recents input', 'Enter');
   await A.main.waitForFunction(() => document.getElementById('recents').textContent.includes('جهاز المحل'));
-  await A.main.evaluate(() => { for (const id of ['installbox', 'syscard']) document.getElementById(id).hidden = false; });
+  await A.main.evaluate(() => { for (const id of ['installbox', 'printbox', 'syscard']) document.getElementById(id).hidden = false; });
   await A.main.screenshot({ path: `${shots}/main-named.png` });
   await A.main.click('[data-low=guests]');
   await A.main.screenshot({ path: `${shots}/main-guests.png` });

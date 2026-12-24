@@ -306,5 +306,6 @@ func printerSetup(file string) {
 	if err := addPrinter(file); err != nil {
 		text, kind = "تعذّرت إضافة الطابعة.\n\n"+err.Error(), 0x10
 	}
+	os.WriteFile(filepath.Join(filepath.Dir(file), "setup.txt"), []byte(time.Now().Format(time.DateTime)+" "+text), 0o600)
 	pMessageBox.Call(0, uintptr(unsafe.Pointer(u16(text))), uintptr(unsafe.Pointer(u16("BSM Desk"))), kind)
 }
