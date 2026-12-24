@@ -68,6 +68,7 @@ function start() {
   peer.addEventListener('open', () => { $('bar').hidden = false;
     $('over').hidden = true;
     if (info.mode === 'control') return area.focus();
+    if (info.mode === 'commands') return openTerm();
     togglePanel(true);
     if (info.mode !== 'files') peer.startCall(info.mode === 'video');
     else if (perms.files) $('pick').focus();
@@ -80,6 +81,8 @@ function start() {
       for (const id of ['win', 'taskmgr']) $(id).disabled = !perms.control;
     } else if (m.k === 'switch-ask') askSwap('يطلب الجهاز الآخر أن يتحكم بجهازك. إذا وافقت فسيرى شاشتك ويتحكم بها.', true);
     else if (m.k === 'blocked') { togglePanel(true); peer.say('توجد على الجهاز الآخر نافذة تعمل بصلاحيات المدير، ولا يسمح ويندوز بالتحكم بها. للتحكم بكل النوافذ شغّل BSM Desk على ذلك الجهاز بالزر الأيمن ثم «تشغيل كمسؤول».', 'sys'); }
+    else if (m.k === 'output' && typeof m.t === 'string') print(m.t);
+    else if (m.k === 'command-no') print('\n[تعذّر تنفيذ الأمر على الجهاز الآخر]\n');
     else if (m.k === 'nocapture') { togglePanel(true); peer.say('تعذّر على الجهاز الآخر التقاط شاشته', 'sys'); }
   });
 }
@@ -178,6 +181,45 @@ const press = (...codes) => {
 $('win').addEventListener('click', () => press('MetaLeft'));
 $('taskmgr').addEventListener('click', () => press('ControlLeft', 'ShiftLeft', 'Escape'));
 
+// ---- commands ----
+const past = [];
+let at = 0;
+let waitingText = '';
+function print(t) {
+  if (!waitingText) setTimeout(show, 50);
+  waitingText = (waitingText + t).slice(-100000);
+}
+// Written a few times a second at most, and only the latest part is kept
+function show() {
+  const o = $('output');
+  const low = o.scrollHeight - o.scrollTop - o.clientHeight < 40;
+  o.textContent = (o.textContent + waitingText).slice(-100000);
+  waitingText = '';
+  if (low) o.scrollTop = o.scrollHeight;
+}
+function openTerm() {
+  if (!perms.commands) { overlay('الأوامر غير متاحة', 'الجهاز الآخر يستخدم نسخة أقدم من البرنامج. ثبّت عليه النسخة نفسها ثم حاول من جديد.'); return; }
+  $('term').hidden = false;
+  send({ k: 'command', t: '' });
+  $('cmd').focus();
+}
+$('cmdform').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const t = $('cmd').value.trim().slice(0, 1500);
+  if (!t || ended || !send({ k: 'command', t })) return;
+  past.push(t);
+  at = past.length;
+  $('cmd').value = '';
+  $('output').scrollTop = $('output').scrollHeight;
+});
+$('cmd').addEventListener('keydown', (e) => {
+  if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+  e.preventDefault();
+  at = Math.min(past.length, Math.max(0, at + (e.key === 'ArrowUp' ? -1 : 1)));
+  $('cmd').value = past[at] || '';
+});
+$('cmdstop').addEventListener('click', () => { send({ k: 'command-stop' }); $('cmd').focus(); });
+
 // ---- toolbar ----
 function togglePanel(on) { $('side').hidden = !on; $('panel').setAttribute('aria-pressed', on); }
 $('panel').addEventListener('click', () => togglePanel($('side').hidden));
@@ -227,7 +269,8 @@ setInterval(async () => {
 
 desk.call('session:info').then((i) => {
   info = i;
-  document.body.classList.toggle('talk', i.mode !== 'control');
-  for (const e of document.querySelectorAll('.only-control')) e.hidden = i.mode !== 'control';
+  document.body.classList.toggle('talk', i.mode !== 'control' && i.mode !== 'commands');
+  for (const e of document.querySelectorAll('.only-control')) e.hidden = i.mode !== 'control' && !(i.mode === 'commands' && e.classList.contains('only-commands'));
+  document.body.classList.toggle('commands', i.mode === 'commands');
   if (i.hasToken) dial(); else intro();
 });

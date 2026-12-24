@@ -50,6 +50,7 @@ async function machine(name, port) {
   const call = async (mode) => {
     await A.main.fill('#peer', B.id);
     await A.main.click(`#dial [data-mode=${mode}]`);
+    await A.main.click('#go');
     const v = await A.page('view.html');
     await v.waitForSelector('#go:visible');
     await v.click('#go');

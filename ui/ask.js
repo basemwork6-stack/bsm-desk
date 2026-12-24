@@ -3,10 +3,11 @@ const $ = (id) => document.getElementById(id);
 const boxes = [...document.querySelectorAll('[data-perm]')];
 desk.call('ask:info').then((i) => {
   $('title').textContent = {
-    control: 'جهاز آخر يريد رؤية شاشتك والتحكم بها', voice: 'مكالمة صوتية واردة', video: 'مكالمة فيديو واردة', files: 'جهاز آخر يريد إرسال ملفات إليك',
+    control: 'جهاز آخر يريد رؤية شاشتك والتحكم بها', voice: 'مكالمة صوتية واردة', video: 'مكالمة فيديو واردة', files: 'جهاز آخر يريد إرسال ملفات إليك', commands: 'جهاز آخر يريد تنفيذ أوامر على جهازك',
   }[i.mode];
   $('yes').textContent = i.mode === 'voice' || i.mode === 'video' ? 'رد' : 'موافقة';
   if (i.mode !== 'control') for (const e of document.querySelectorAll('.only-control')) e.hidden = true;
+  $('cmdnote').hidden = i.mode !== 'commands';
   if (i.mode === 'files') for (const b of boxes) if (b.dataset.perm === 'files') i.perms.files = true;
   $('id').textContent = i.peerId.replace(/(\d{3})(?=\d)/g, '$1 ');
   $('name').textContent = i.name ? `الاسم الذي أرسله: ${i.name}` : '';

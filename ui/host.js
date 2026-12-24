@@ -57,7 +57,7 @@ async function capture() {
 
 function showPerms() {
   $('control').checked = perms.control;
-  $('what').textContent = mode !== 'control' ? 'لا يرى شاشتك ولا يتحكم بها' : perms.control ? 'يرى شاشتك ويتحكم بها' : 'يرى شاشتك فقط';
+  $('what').textContent = mode === 'commands' ? 'ينفّذ أوامر على جهازك، وتظهر هنا كلها' : mode !== 'control' ? 'لا يرى شاشتك ولا يتحكم بها' : perms.control ? 'يرى شاشتك ويتحكم بها' : 'يرى شاشتك فقط';
 }
 
 (async () => {
@@ -75,10 +75,20 @@ function showPerms() {
   if (info.byPerson && (mode === 'voice' || mode === 'video')) peer.expectCall();
   desk.on('signal', (m) => peer.signal(m).catch(console.error));
   desk.on('blocked', () => peer.send({ k: 'blocked' }));
+  desk.on('output', async (t) => {
+    // Sent in small pieces, and only as fast as the other side takes them
+    for (let i = 0; i < t.length; i += 4000) peer.send({ k: 'output', t: t.slice(i, i + 4000) });
+    while (peer.ctl.readyState === 'open' && peer.ctl.bufferedAmount > 256 * 1024) await new Promise((r) => { setTimeout(r, 50); });
+    desk.call('host:output-ok');
+  });
   peer.addEventListener('open', () => { sendInfo(); if (failed) peer.send({ k: 'nocapture' }); });
   peer.addEventListener('ctl', async ({ detail: m }) => {
     if ('mbwk'.includes(m.k) || m.k === 'up') desk.input(m);
     else if (m.k === 'quality' && Object.hasOwn(QUALITY, m.q)) { quality = m.q; tune(); }
+    else if (m.k === 'command' && typeof m.t === 'string') {
+      if (m.t) peer.say(`نُفّذ الأمر: ${m.t.slice(0, 4000)}`, 'sys');
+      desk.call('host:command', m.t).catch(() => peer.send({ k: 'command-no' }));
+    } else if (m.k === 'command-stop') { peer.say('أوقف الجهاز الآخر الأمر الجاري', 'sys'); desk.call('host:command-stop'); }
     else if (m.k === 'switch-token') desk.call('switch:take', m.token);
     else if (m.k === 'switch-no') { $('swap').disabled = false; peer.say('لم يوافق الجهاز الآخر على تبديل الأدوار', 'sys'); }
   });

@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	version    = "2.0.2"
+	version    = "2.1.0"
 	askTimeout = 60 * time.Second
 	maxClip    = 60000
 )
@@ -54,7 +54,7 @@ type session struct {
 	token    string
 	peerID   string
 	name     string
-	mode     string // control, voice, video, files
+	mode     string // control, voice, video, files, commands
 	perms    perms
 	link     *link
 	grant    string // one-time token to present when dialing
@@ -65,6 +65,7 @@ type session struct {
 	clip     string
 	clipOn   bool
 	files    *receiver
+	console  *console
 }
 
 type grant struct {
@@ -191,7 +192,7 @@ func (a *app) state() map[string]any {
 	return map[string]any{
 		"id": a.id, "online": a.online, "configured": a.serverURL() != "", "name": a.deviceName(),
 		"hasPassword": a.set.PasswordHash != "", "askWithPassword": a.set.AskWithPassword, "perms": a.set.Perms,
-		"autostart": a.set.Autostart, "recents": a.set.Recents, "server": a.set.Server, "version": version,
+		"autostart": a.set.Autostart, "view": a.set.View, "recents": a.set.Recents, "server": a.set.Server, "version": version,
 	}
 }
 
@@ -239,6 +240,9 @@ func (a *app) cleanup(s *session) {
 	if s.files != nil {
 		s.files.abortAll()
 	}
+	if s.console != nil {
+		s.console.stop()
+	}
 }
 
 func (a *app) showMain() {
@@ -247,7 +251,7 @@ func (a *app) showMain() {
 		return
 	}
 	a.main = &session{kind: "main"}
-	a.open(a.main, windowOptions{File: "main.html", Title: "BSM Desk", Width: 900, Height: 640, KeepOnClose: true})
+	a.open(a.main, windowOptions{File: "main.html", Title: "BSM Desk", Width: 980, Height: 700, KeepOnClose: true})
 }
 
 func (a *app) quit() {
@@ -300,6 +304,14 @@ func clip(s string, n int) string {
 	return s
 }
 
+var modes = map[string]bool{"control": true, "voice": true, "video": true, "files": true, "commands": true}
+
+// within leaves only what this kind of session can use.
+func (p perms) within(mode string) perms {
+	screen := mode == "control"
+	return perms{Control: p.Control && screen, Clipboard: p.Clipboard && screen, Files: p.Files, Commands: p.Commands && mode == "commands"}
+}
+
 func (a *app) onConnect(l *link, m message, checking *bool) {
 	reply := func(st string) { l.Send(message{"type": "status", "status": st}) }
 	if a.incoming != nil {
@@ -307,14 +319,17 @@ func (a *app) onConnect(l *link, m message, checking *bool) {
 		return
 	}
 	s := &session{link: l, peerID: l.peerID, name: clip(m.str("name"), 60), mode: m.str("mode"), perms: a.set.Perms}
-	switch s.mode {
-	case "voice", "video", "files":
-		s.perms.Control, s.perms.Clipboard = false, false
-	default:
+	if !modes[s.mode] {
 		s.mode = "control"
+	}
+	s.perms = s.perms.within(s.mode)
+	if s.mode == "commands" && !s.perms.Commands && m.str("password") != "" {
+		delete(m, "password") // the password alone doesn't open commands, so the owner is asked
 	}
 	if g, ok := a.grants[m.str("token")]; ok && g.peerID == l.peerID && time.Now().Before(g.until) {
 		delete(a.grants, m.str("token"))
+		s.mode = "control"
+		s.perms = a.set.Perms.within(s.mode)
 		s.perms.Control = true
 		a.accept(s)
 		return
@@ -432,7 +447,9 @@ func (a *app) connectTo(peerID, mode, token string) string {
 	s := &session{kind: "view", peerID: peerID, mode: mode, grant: token}
 	a.views[s] = true
 	o := windowOptions{File: "view.html", Title: peerID + " – BSM Desk", Width: 1180, Height: 760}
-	if mode != "control" {
+	if mode == "commands" {
+		o.Width, o.Height = 900, 620
+	} else if mode != "control" {
 		o.Width, o.Height = 460, 680
 	}
 	o.OnClosed = func() {
@@ -549,13 +566,23 @@ func init() {
 		"main:state": {"main", func(a *app, s *session, x args) (any, error) { return a.state(), nil }},
 		"main:connect": {"main", func(a *app, s *session, x args) (any, error) {
 			mode := x.str(1)
-			if mode != "voice" && mode != "video" && mode != "files" {
+			if !modes[mode] {
 				mode = "control"
 			}
 			return a.connectTo(x.str(0), mode, ""), nil
 		}},
 		"main:logs": {"main", func(a *app, s *session, x args) (any, error) { return nil, openFolder(filepath.Dir(a.set.file)) }},
 		"main:copy": {"main", func(a *app, s *session, x args) (any, error) { return nil, clipboardWrite(x.str(0)) }},
+		"main:paste": {"main", func(a *app, s *session, x args) (any, error) {
+			t, _ := clipboardRead()
+			return clip(t, 60), nil
+		}},
+		"main:folder": {"main", func(a *app, s *session, x args) (any, error) {
+			if err := os.MkdirAll(a.filesDir(), 0o755); err != nil {
+				return nil, err
+			}
+			return nil, openFolder(a.filesDir())
+		}},
 		"main:forget": {"main", func(a *app, s *session, x args) (any, error) {
 			list := []recent{}
 			for _, r := range a.set.Recents {
@@ -587,6 +614,7 @@ func init() {
 				AskWithPassword *bool
 				Perms           *perms
 				Autostart       *bool
+				View            *string
 			}
 			x.get(0, &p)
 			if p.Name != nil {
@@ -597,6 +625,9 @@ func init() {
 			}
 			if p.Perms != nil {
 				a.set.Perms = *p.Perms
+			}
+			if p.View != nil {
+				a.set.View = clip(*p.View, 10)
 			}
 			if p.Autostart != nil && setAutostart(*p.Autostart) == nil {
 				a.set.Autostart = *p.Autostart
@@ -629,10 +660,8 @@ func init() {
 				s.win.Close()
 				return nil, nil
 			}
-			if s.mode != "control" {
-				p.Control, p.Clipboard = false, false
-			}
-			s.perms, s.byPerson = *p, true
+			p.Commands = true // agreeing to a commands request is agreeing to commands
+			s.perms, s.byPerson = p.within(s.mode), true
 			a.accept(s)
 			return nil, nil
 		}},
@@ -696,10 +725,8 @@ func init() {
 		"host:perms": {"host", func(a *app, s *session, x args) (any, error) {
 			var p perms
 			x.get(0, &p)
-			if s.mode != "control" {
-				p.Control = false
-			}
-			s.perms = p
+			p.Commands = p.Commands && s.perms.Commands
+			s.perms = p.within(s.mode)
 			if !p.Control {
 				a.input.releaseAll()
 			}
@@ -713,6 +740,31 @@ func init() {
 				if a.input.ignored == 15 { // said once until it works again
 					s.push("blocked", nil)
 				}
+			}
+			return nil, nil
+		}},
+
+		// Commands: run one at a time, hidden, with this program's rights
+		"host:command": {"host", func(a *app, s *session, x args) (any, error) {
+			t := x.str(0)
+			if a.incoming != s || !s.accepted || !s.perms.Commands || len(t) > 4000 {
+				return nil, errNotAllowed
+			}
+			if s.console == nil {
+				home, _ := os.UserHomeDir()
+				s.console = newConsole(home, func(text string) { s.push("output", text) }, a.post)
+			}
+			return nil, s.console.run(strings.NewReplacer("\r", "", "\n", "").Replace(t))
+		}},
+		"host:output-ok": {"host", func(a *app, s *session, x args) (any, error) {
+			if s.console != nil {
+				s.console.took()
+			}
+			return nil, nil
+		}},
+		"host:command-stop": {"host", func(a *app, s *session, x args) (any, error) {
+			if s.console != nil {
+				s.console.stop()
 			}
 			return nil, nil
 		}},

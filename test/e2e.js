@@ -10,6 +10,8 @@ const readline = require('node:readline');
 const assert = require('node:assert');
 const { chromium } = require('playwright-core');
 
+// PART=1 is the control session, PART=2 the rest; both can run at once with different DISPLAY_BASE
+const PART = process.env.PART;
 const SERVER = process.env.SERVER || '';
 const D = Number(process.env.DISPLAY_BASE || 81);
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bsm2-'));
@@ -84,7 +86,8 @@ const sh = (m, cmd, ...a) => execFileSync(cmd, a, { env: m.env, input: m.input }
 
   const call = async (from, to, { pw, mode = 'control' } = {}) => {
     await from.main.fill('#peer', to.id);
-    await from.main.click(`#dial [data-mode=${mode}]`);
+    if (mode === 'voice') { await from.main.click('[data-mode=video]'); await from.main.check('#voiceonly'); } else await from.main.click(`[data-mode=${mode}]`);
+    await from.main.click('#go');
     const v = await from.page('view.html');
     await v.waitForSelector('#go:visible');
     if (pw) await v.fill('#pw', pw);
@@ -96,7 +99,21 @@ const sh = (m, cmd, ...a) => execFileSync(cmd, a, { env: m.env, input: m.input }
   const accept = async (m, shot) => { const q = await m.page('ask.html'); await q.waitForSelector('#yes:enabled'); if (shot) await q.screenshot({ path: `${shots}/${shot}.png` }); await q.click('#yes'); return m.page('host.html'); };
   const gone = (m) => until('windows closed', () => m.count() === 1);
 
-  let v = await call(A, B);
+  let v;
+  let h;
+  const empty = path.join(root, 'empty.txt');
+  fs.writeFileSync(empty, '');
+  const flowing = (w) => w.waitForFunction(async () => {
+    let [a, f] = [0, 0];
+    for (const r of (await peer.pc.getStats()).values()) {
+      if (r.type === 'inbound-rtp' && r.kind === 'audio') a = r.totalAudioEnergy;
+      if (r.type === 'inbound-rtp' && r.mid === peer.pc.getTransceivers()[2].mid) f = r.framesDecoded;
+    }
+    return a > 0 && f > 5;
+  });
+  const silent = async (w) => assert.equal(await w.evaluate(() => peer.pc.getSenders().slice(1).some((x) => x.track)), false);
+  if (PART !== '2') {
+  v = await call(A, B);
   const q = await B.page('ask.html');
   await q.waitForSelector('#yes:enabled');
   await q.click('#no');
@@ -106,7 +123,7 @@ const sh = (m, cmd, ...a) => execFileSync(cmd, a, { env: m.env, input: m.input }
   step('refused request shows nothing');
 
   v = await call(A, B);
-  let h = await accept(B, 'ask');
+  h = await accept(B, 'ask');
   await live(v);
   step(`screen arrives: ${await v.evaluate(() => `${video.videoWidth}x${video.videoHeight}`)}`);
 
@@ -147,8 +164,6 @@ const sh = (m, cmd, ...a) => execFileSync(cmd, a, { env: m.env, input: m.input }
 
   const big = path.join(root, 'ملف كبير.bin');
   fs.writeFileSync(big, crypto.randomBytes(45 * 1048576 + 123));
-  const empty = path.join(root, 'empty.txt');
-  fs.writeFileSync(empty, '');
   const sha = (f) => crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex');
   const t0 = Date.now();
   await v.setInputFiles('#files', [big, empty]);
@@ -162,15 +177,6 @@ const sh = (m, cmd, ...a) => execFileSync(cmd, a, { env: m.env, input: m.input }
   assert.equal(sha(inA), sha(big));
   step(`files both ways, identical (45 MB in ${secs.toFixed(1)}s)`);
 
-  const flowing = (w) => w.waitForFunction(async () => {
-    let [a, f] = [0, 0];
-    for (const r of (await peer.pc.getStats()).values()) {
-      if (r.type === 'inbound-rtp' && r.kind === 'audio') a = r.totalAudioEnergy;
-      if (r.type === 'inbound-rtp' && r.mid === peer.pc.getTransceivers()[2].mid) f = r.framesDecoded;
-    }
-    return a > 0 && f > 5;
-  });
-  const silent = async (w) => assert.equal(await w.evaluate(() => peer.pc.getSenders().slice(1).some((x) => x.track)), false);
   await v.click('#callvideo');
   await h.waitForSelector('#callyes:visible');
   await silent(h);
@@ -206,6 +212,9 @@ const sh = (m, cmd, ...a) => execFileSync(cmd, a, { env: m.env, input: m.input }
   await v.click('#cancel');
   await gone(B);
 
+  }
+  if (PART === '1') { console.log('ALL PASSED'); return; }
+
   await B.main.click('[data-tab=prefs]');
   await B.main.fill('#pw', 'long-password');
   await B.main.click('#pwform button.primary');
@@ -237,7 +246,7 @@ const sh = (m, cmd, ...a) => execFileSync(cmd, a, { env: m.env, input: m.input }
   h = await accept(B);
   await v.waitForSelector('#pick:visible');
   await v.setInputFiles('#files', [empty]);
-  await until('file', () => fs.existsSync(path.join(B.inbox, 'empty (1).txt')));
+  await until('file', () => fs.existsSync(path.join(B.inbox, PART ? 'empty.txt' : 'empty (1).txt')));
   await v.click('#end');
   await gone(A); await gone(B);
   step('files from the first screen');
@@ -251,9 +260,51 @@ const sh = (m, cmd, ...a) => execFileSync(cmd, a, { env: m.env, input: m.input }
   await gone(A); await gone(B);
   step('password never opens the microphone');
 
+  // commands: refused without a click, even with the right password
+  v = await call(A, B, { mode: 'commands', pw: 'long-password' });
+  h = await accept(B, 'ask-commands');
+  const says = (t) => v.waitForFunction((x) => document.getElementById('output').textContent.includes(x), t);
+  const run = async (t) => { await v.fill('#cmd', t); await v.press('#cmd', 'Enter'); };
+  await v.waitForSelector('#cmd:visible');
+  await run('cd /tmp');
+  await run('echo "مرحبا $((40+2))"');
+  await says('مرحبا 42');
+  await run('pwd; whoami');
+  await says('\n/tmp\n');
+  await h.waitForFunction(() => document.getElementById('log').textContent.includes('whoami'));
+  await v.screenshot({ path: `${shots}/commands.png` });
+  await h.screenshot({ path: `${shots}/host-commands.png` });
+  await run('seq 1 300000; echo finished');
+  await says('finished');
+  await run('sleep 4321');
+  await until('running', () => execFileSync('sh', ['-c', 'pgrep -f "^sleep 4321" || true']).toString());
+  await v.click('#cmdstop');
+  await until('stopped', () => !execFileSync('sh', ['-c', 'pgrep -f "^sleep 4321" || true']).toString());
+  await run('echo again; sleep 4321');
+  await says('\nagain\n');
+  await v.click('#end');
+  await gone(A); await gone(B);
+  await until('nothing left running', () => !execFileSync('sh', ['-c', 'pgrep -f "^sleep 4321" || true']).toString());
+  // a control session can't run commands
+  v = await call(A, B, { pw: 'long-password' });
+  await live(v);
+  await v.evaluate(() => { window.got = []; peer.addEventListener('ctl', (e) => got.push(e.detail)); peer.send({ k: 'command', t: 'echo hello' }); });
+  await v.waitForFunction(() => got.some((m) => m.k === 'command-no'));
+  assert.equal(await v.evaluate(() => got.some((m) => m.k === 'output')), false);
+  await v.click('#end');
+  await gone(A); await gone(B);
+  step('commands only after approval, stopped with the session');
+
   v = await call(A, { id: '999999999' });
   await title(v, 'تعذّر الوصول');
   step('unknown number is reported');
+  for (const view of ['grid', 'list', 'strip']) {
+    await A.main.click(`[data-view=${view}]`);
+    await A.main.waitForSelector(`#recentbox.${view} #recents li`);
+    await A.main.screenshot({ path: `${shots}/main-${view}.png` });
+  }
+  await A.main.click('[data-low=guests]');
+  await A.main.screenshot({ path: `${shots}/main-guests.png` });
   console.log('ALL PASSED');
 })().catch((e) => { console.error('FAILED', e); process.exitCode = 1; }).finally(() => {
   for (const p of procs) p.kill();
