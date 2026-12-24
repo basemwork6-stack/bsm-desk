@@ -30,7 +30,12 @@ async function machine(name, display) {
   await sleep(600);
   const shape = path.join(root, `${name}-cursor`);
   fs.writeFileSync(shape, 'default');
-  const env = { ...process.env, BSM_CURSOR: shape, DISPLAY: display, LC_ALL: 'C.UTF-8', BSM_DOWNLOADS: path.join(root, name) };
+  // xclip that hangs while a file named "stuck" exists, like a program that never hands over what it copied
+  const bin = path.join(root, `${name}-bin`);
+  const stuck = path.join(root, `${name}-stuck`);
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, 'xclip'), `#!/bin/sh\n[ -e ${stuck} ] && exec sleep 100\nexec /usr/bin/xclip "$@"\n`, { mode: 0o755 });
+  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, BSM_CURSOR: shape, DISPLAY: display, LC_ALL: 'C.UTF-8', BSM_DOWNLOADS: path.join(root, name) };
   procs.push(spawn('openbox', [], { env, stdio: 'ignore' }));
   const dir = path.join(root, `${name}-data`);
   fs.mkdirSync(dir);
@@ -74,7 +79,7 @@ async function machine(name, display) {
   const main = await page('main.html');
   await main.waitForFunction(() => /\d/.test(document.getElementById('myid').textContent));
   if (SERVER) await main.waitForFunction(() => document.getElementById('status').textContent === 'متصل بالإنترنت');
-  return { name, shape, display, env, dir, main, page, id: (await main.textContent('#myid')).replace(/\s/g, ''), inbox: path.join(root, name, 'BSM Desk'), count: () => pages.size };
+  return { name, shape, stuck, display, env, dir, main, page, id: (await main.textContent('#myid')).replace(/\s/g, ''), inbox: path.join(root, name, 'BSM Desk'), count: () => pages.size };
 }
 const sh = (m, cmd, ...a) => execFileSync(cmd, a, { env: m.env, input: m.input }).toString();
 
@@ -322,6 +327,21 @@ const sh = (m, cmd, ...a) => execFileSync(cmd, a, { env: m.env, input: m.input }
   await v.click('#end');
   await gone(A); await gone(B);
   await until('nothing left running', () => !execFileSync('sh', ['-c', 'pgrep -f "^sleep 4321" || true']).toString());
+  // a clipboard that hangs in another program doesn't stop control or files
+  fs.writeFileSync(B.stuck, '');
+  await sleep(900);
+  v = await call(A, B, { pw: 'long-password' });
+  await live(v);
+  await sleep(1500);
+  await v.evaluate(() => peer.send({ k: 'm', x: 0.3, y: 0.6 }));
+  await until('mouse with a stuck clipboard', () => { const [, x, y] = sh(B, 'xdotool', 'getmouselocation').match(/x:(\d+) y:(\d+)/).map(Number); return Math.abs(x - 384) < 4 && Math.abs(y - 479) < 4; }, 5000);
+  await v.setInputFiles('#files', { name: 'stuck.txt', mimeType: 'text/plain', buffer: Buffer.from('ok') });
+  await until('file with a stuck clipboard', () => fs.existsSync(path.join(B.inbox, 'stuck.txt')), 5000);
+  await v.click('#end');
+  await gone(A); await gone(B);
+  fs.rmSync(B.stuck);
+  step('control and files work while the clipboard hangs');
+
   // a control session can't run commands
   v = await call(A, B, { pw: 'long-password' });
   await live(v);

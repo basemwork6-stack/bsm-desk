@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"runtime/debug"
 	"sync"
+	"time"
 	"unsafe"
 
 	"github.com/wailsapp/go-webview2/pkg/edge"
@@ -470,7 +471,24 @@ func setText(dst []uint16, s string) {
 	copy(dst, u)
 }
 
+var tips = sync.OnceValue(func() chan string {
+	c := make(chan string, 64)
+	go func() { // Windows' own shell can be slow to answer
+		for s := range c {
+			setTooltip(s)
+		}
+	}()
+	return c
+})
+
 func shellTooltip(s string) {
+	select {
+	case tips() <- s:
+	default:
+	}
+}
+
+func setTooltip(s string) {
 	trayMu.Lock()
 	defer trayMu.Unlock()
 	if tray.Wnd != 0 {
@@ -595,8 +613,11 @@ func runShell(dir string, hidden, replace bool) {
 	}
 	loop()
 	done := make(chan struct{})
-	theApp.post(func() { theApp.quit(); close(done) })
-	<-done
+	go theApp.post(func() { theApp.quit(); close(done) })
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second): // stuck, but it still has to end
+	}
 	pShellNotifyIcon.Call(2, uintptr(unsafe.Pointer(&tray)))
 }
 

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -16,7 +17,7 @@ import (
 )
 
 const (
-	version    = "2.2.0"
+	version    = "2.3.0"
 	askTimeout = 60 * time.Second
 	maxClip    = 60000
 )
@@ -63,7 +64,6 @@ type session struct {
 	byPerson bool // accepted by a click, not by password
 	checking bool
 	timer    *time.Timer
-	clip     string
 	clipOn   bool
 	files    *receiver
 	console  *console
@@ -96,7 +96,8 @@ type app struct {
 	web       *webServer
 	downloads string
 	quitting  bool
-	printing  int      // open print windows
+	printing  int // open print windows
+	clips     *clipKeeper
 	tokens    sync.Map // window token -> *session
 }
 
@@ -122,7 +123,8 @@ func newApp(dataDir, downloads string) (*app, error) {
 		}
 	}()
 	a.post(a.connectServer)
-	go a.watchClipboard()
+	a.clips = newClipKeeper(func(t string) { a.post(func() { a.copied(t) }) })
+	go a.watchLoop()
 	go a.watchPrinter()
 	return a, nil
 }
@@ -241,7 +243,10 @@ func (a *app) open(s *session, o windowOptions) {
 }
 
 func (a *app) cleanup(s *session) {
-	s.clipOn = false
+	if s.clipOn {
+		s.clipOn = false
+		a.clips.share(len(a.clipSessions()) > 0)
+	}
 	if s.files != nil {
 		s.files.abortAll()
 	}
@@ -587,9 +592,9 @@ func init() {
 			return a.connectTo(x.str(0), mode, ""), nil
 		}},
 		"main:logs": {"main", func(a *app, s *session, x args) (any, error) { return nil, openFolder(filepath.Dir(a.set.file)) }},
-		"main:copy": {"main", func(a *app, s *session, x args) (any, error) { return nil, clipboardWrite(x.str(0)) }},
+		"main:copy": {"main", func(a *app, s *session, x args) (any, error) { a.clips.write(x.str(0)); return nil, nil }},
 		"main:paste": {"main", func(a *app, s *session, x args) (any, error) {
-			t, _ := clipboardRead()
+			t, _ := a.clips.read()
 			return clip(t, 60), nil
 		}},
 		"main:folder": {"main", func(a *app, s *session, x args) (any, error) {
@@ -738,9 +743,9 @@ func init() {
 			return nil, nil
 		}},
 		"session:clip-start": {"host view", func(a *app, s *session, x args) (any, error) {
-			// Only text copied after the session starts is shared
-			s.clip, _ = clipboardRead()
-			s.clipOn = s.accepted
+			if s.clipOn = s.accepted; s.clipOn {
+				a.clips.share(true)
+			}
 			return nil, nil
 		}},
 		"session:clip-set": {"host view", func(a *app, s *session, x args) (any, error) {
@@ -748,13 +753,7 @@ func init() {
 			if !s.allowed(canClip) || t == "" || len(t) > maxClip {
 				return nil, nil
 			}
-			s.clip = t
-			if err := clipboardWrite(t); err != nil {
-				return nil, err
-			}
-			if got, err := clipboardRead(); err == nil {
-				s.clip = got // the system may change line endings
-			}
+			a.clips.write(t)
 			return nil, nil
 		}},
 
@@ -903,36 +902,38 @@ func (a *app) watchCursor(h *session) {
 
 func (a *app) filesDir() string { return filepath.Join(a.downloads, "BSM Desk") }
 
-func (a *app) watchClipboard() {
-	for range time.Tick(700 * time.Millisecond) {
+// clipSessions are the sessions that share copied text now.
+func (a *app) clipSessions() (on []*session) {
+	if s := a.incoming; s != nil && s.clipOn && s.allowed(canClip) {
+		on = append(on, s)
+	}
+	for s := range a.views {
+		if s.clipOn && s.accepted {
+			on = append(on, s)
+		}
+	}
+	return
+}
+
+func (a *app) copied(t string) {
+	for _, s := range a.clipSessions() {
+		s.push("clip", t)
+	}
+}
+
+// watchLoop writes down where the program is stuck if its loop stops answering.
+func (a *app) watchLoop() {
+	for range time.Tick(3 * time.Second) {
 		done := make(chan struct{})
-		a.post(func() {
-			defer close(done)
-			var on []*session
-			if s := a.incoming; s != nil && s.clipOn && s.allowed(canClip) {
-				on = append(on, s)
-			}
-			for s := range a.views {
-				if s.clipOn && s.accepted {
-					on = append(on, s)
-				}
-			}
-			if len(on) == 0 {
-				return
-			}
-			t, err := clipboardRead()
-			if err != nil {
-				return
-			}
-			for _, s := range on {
-				if t != s.clip {
-					s.clip = t
-					if t != "" && len(t) <= maxClip {
-						s.push("clip", t)
-					}
-				}
-			}
-		})
+		go a.post(func() { close(done) })
+		select {
+		case <-done:
+			continue
+		case <-time.After(5 * time.Second):
+		}
+		buf := make([]byte, 64<<10)
+		log.Printf("the program is stuck:\n%s", buf[:runtime.Stack(buf, true)])
 		<-done
+		log.Print("the program goes on")
 	}
 }

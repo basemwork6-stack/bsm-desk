@@ -80,7 +80,14 @@ func replaceRunning(trayTitle string, always bool) bool {
 	for range 60 {
 		if r, _, _ := user32.NewProc("IsWindow").Call(h); r == 0 {
 			if err == nil {
-				windows.WaitForSingleObject(p, 5000)
+				if r, _ := windows.WaitForSingleObject(p, 5000); r != windows.WAIT_OBJECT_0 {
+					// Copies before 2.3 could get stuck and never end by themselves
+					if old, err := windows.OpenProcess(windows.PROCESS_TERMINATE, false, pid); err == nil {
+						log.Print("ending a stuck copy: ", windows.TerminateProcess(old, 1))
+						windows.CloseHandle(old)
+						windows.WaitForSingleObject(p, 3000)
+					}
+				}
 			}
 			return true
 		}
