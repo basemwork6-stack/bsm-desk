@@ -53,15 +53,29 @@ if (desk.phone) (() => {
       place();
     }
 
-    // ---- the row below the picture ----
+    // ---- the row below the picture: what to show, each only when wanted ----
+    const draw1 = (d) => {
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      svg.setAttribute('viewBox', '0 0 24 24');
+      p.setAttribute('d', d);
+      svg.append(p);
+      return svg;
+    };
+    const choice = (name, d, label) => { const b = make('button', '', '', label); const t = make('span', '', name); b.append(draw1(d), t); return b; };
     const dock = make('div', 'dock only-control');
     dock.dir = 'rtl';
-    const typing = make('button', '', 'الكتابة', 'فتح لوحة المفاتيح');
-    const touch = make('button', '', 'لمس', 'تبديل طريقة التحكم');
-    const right = make('button', '', 'نقر أيمن', 'اللمسة التالية نقرة يمنى');
-    const whole = make('button', '', 'الشاشة كاملة', 'إلغاء التكبير');
-    const help = make('button', '', '؟', 'طريقة الاستخدام');
-    dock.append(typing, touch, right, whole, help);
+    const typing = choice('كتابة', 'M4 20h4L19 9l-4-4L4 16zM13 7l4 4M13 20h7', 'لوحة مفاتيح الجوال');
+    const board = choice('لوحة الكمبيوتر', 'M2.5 6h19v12h-19zM6 10h.01M9 10h.01M12 10h.01M15 10h.01M18 10h.01M7 14h10', 'لوحة مفاتيح الكمبيوتر');
+    const buttons = choice('أزرار الماوس', 'M12 3a5 5 0 0 1 5 5v8a5 5 0 0 1-10 0V8a5 5 0 0 1 5-5zM12 3v7M7 10h10', 'أزرار الماوس');
+    const touch = choice('لمس', 'M9 11V5a1.5 1.5 0 0 1 3 0v5l5 1.5a2 2 0 0 1 1.5 2.3L17.5 20H10l-4-5.500a1.5 1.5 0 0 1 2.3-1.800L9 13.500z', 'تبديل طريقة التحكم بين اللمس والماوس');
+    const whole = choice('كاملة', 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5', 'إلغاء التكبير وعرض الشاشة كاملة');
+    const help = choice('شرح', 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM9.5 9.500a2.5 2.5 0 1 1 3.5 2.300c-.7.3-1 .8-1 1.700M12 16.500h.01', 'طريقة الاستخدام');
+    const hide = choice('إخفاء', 'm6 9 6 6 6-6', 'إخفاء هذا الشريط');
+    dock.append(typing, board, buttons, touch, whole, help, hide);
+    const back = make('button', 'dockback', '', 'إظهار لوحة المفاتيح والأزرار');
+    back.append(draw1('M2.5 6h19v12h-19zM6 10h.01M9 10h.01M12 10h.01M15 10h.01M18 10h.01M7 14h10'));
+    back.hidden = true;
     const tips = make('div', 'tips');
     tips.dir = 'rtl';
     tips.hidden = true;
@@ -80,20 +94,26 @@ if (desk.phone) (() => {
     const row = make('div', 'keyrow');
     row.dir = 'ltr';
     box.append(line, row);
-    $('screen').parentElement.after(tips, box, dock);
+    const mice = make('div', 'mice');
+    mice.hidden = true;
+    mice.dir = 'ltr';
+    const pc = make('div', 'pc');
+    pc.hidden = true;
+    pc.dir = 'ltr';
+    $('screen').parentElement.after(tips, box, pc, mice, dock);
+    $('screen').parentElement.append(back);
 
     // ---- how a finger works ----
     let mouse = false; // the finger moves the pointer, like a touchpad
-    let nextRight = false;
     try { mouse = localStorage.getItem('touch') === 'mouse'; } catch { /* no storage */ }
     const at = { x: 0.5, y: 0.5 }; // the pointer there
     const point = () => send({ k: 'm', x: +at.x.toFixed(5), y: +at.y.toFixed(5) });
     const button = (b, d) => send({ k: 'b', b, d });
     const click = (b) => { point(); button(b, 1); button(b, 0); };
     const buzz = () => navigator.vibrate?.(25);
-    function setMouse(on) {
+    function setMouse(on, keep = true) {
       mouse = on;
-      touch.textContent = on ? 'ماوس' : 'لمس';
+      touch.lastChild.textContent = on ? 'مؤشر' : 'لمس';
       tips.replaceChildren(...(on ? [
         'حرّك إصبعك ليتحرك مؤشر الماوس، والمس لمسة للنقر.',
         'إصبعان: لمسة للنقر الأيمن، وتحريك للتمرير، وتقريب أو إبعاد للتكبير.',
@@ -102,17 +122,51 @@ if (desk.phone) (() => {
         'المس المكان الذي تريد النقر عليه، ولمستان للنقر المزدوج.',
         'حرّك إصبعًا للتمرير، وقرّب أو أبعد إصبعين للتكبير. بعد التكبير يحرّك الإصبع الصورة، وإصبعان للتمرير.',
         'اضغط مطولًا للنقر الأيمن، أو اضغط مطولًا ثم حرّك للسحب.',
+        'حرّك إصبعك في المنطقة السوداء حول الصورة ليتحرك مؤشر الماوس، والمسها لمسة للنقر في مكانه.',
       ]).map((t) => make('p', '', t)));
-      try { localStorage.setItem('touch', on ? 'mouse' : 'touch'); } catch { /* no storage */ }
+      if (keep) try { localStorage.setItem('touch', on ? 'mouse' : 'touch'); } catch { /* no storage */ }
     }
-    const setRight = (on) => { nextRight = on; right.setAttribute('aria-pressed', on); };
-    touch.addEventListener('click', () => { setMouse(!mouse); setRight(false); });
-    right.addEventListener('click', () => setRight(!nextRight));
+    touch.addEventListener('click', () => setMouse(!mouse));
     help.addEventListener('click', () => { tips.hidden = !tips.hidden; });
     tips.addEventListener('click', () => { tips.hidden = true; });
     whole.addEventListener('click', () => { z.s = 1; place(); });
     setMouse(mouse);
-    setRight(false);
+
+    // ---- mouse buttons: held as long as the finger is on them, so another finger can drag ----
+    const pressed = new Set();
+    const letGo = (b) => { if (pressed.delete(b) && peer) button(b, 0); };
+    let wasMouse = null; // how fingers worked before the buttons were shown
+    const still = (b) => b.addEventListener('mousedown', (e) => e.preventDefault()); // must not close the phone's own keyboard
+    function repeat(b, run) { // at once, and again and again while held
+      let timer;
+      still(b);
+      b.addEventListener('pointerdown', () => { if (!can()) return; run(); clearInterval(timer); timer = setTimeout(() => { timer = setInterval(() => { if (can()) run(); }, 70); }, 420); });
+      for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) b.addEventListener(t, () => { clearTimeout(timer); clearInterval(timer); });
+    }
+    function mouseKey(name, label, b) {
+      const k = make('button', '', name, label);
+      still(k);
+      k.addEventListener('pointerdown', () => { if (!can()) return; pressed.add(b); point(); button(b, 1); k.classList.add('down'); });
+      for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) k.addEventListener(t, () => { letGo(b); k.classList.remove('down'); });
+      return k;
+    }
+    const twice = make('button', '', 'نقرتان', 'نقر مزدوج');
+    still(twice);
+    twice.addEventListener('click', () => { if (can()) { click(0); click(0); } });
+    const [wheelUp, wheelDown] = [make('button', 'wheel', '▲', 'تمرير لأعلى'), make('button', 'wheel', '▼', 'تمرير لأسفل')];
+    repeat(wheelUp, () => { point(); send({ k: 'w', x: 0, y: -120 }); });
+    repeat(wheelDown, () => { point(); send({ k: 'w', x: 0, y: 120 }); });
+    mice.append(mouseKey('أيسر', 'الزر الأيسر', 0), twice, wheelUp, mouseKey('وسط', 'الزر الأوسط', 1), wheelDown, mouseKey('أيمن', 'الزر الأيمن', 2));
+    function openMice(on) {
+      if (on === !mice.hidden) return;
+      mice.hidden = !on;
+      buttons.setAttribute('aria-pressed', on);
+      if (on) { wasMouse = mouse; setMouse(true, false); if (low()) { openKeys(false); openPc(false); } }
+      else { for (const b of [...pressed]) letGo(b); if (wasMouse === false) setMouse(false, false); wasMouse = null; }
+      place();
+    }
+    const low = () => window.innerHeight < 480; // on its side there is room for one panel only
+    buttons.addEventListener('click', () => openMice(mice.hidden));
 
     // The page's own mouse handling stays out of touches, except when drawing
     for (const t of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) {
@@ -133,11 +187,20 @@ if (desk.phone) (() => {
     // Several moves in one frame become one
     let moving = false;
     const move = () => { if (!moving) { moving = true; requestAnimationFrame(() => { moving = false; if (can()) point(); }); } };
+    const EDGE = 14; // a finger that just misses the picture, as at the taskbar, still means its edge
+    function onPicture(t) {
+      const p = spot(t);
+      if (!p) return false;
+      const r = video.getBoundingClientRect();
+      const k = Math.min(r.width / video.videoWidth, r.height / video.videoHeight);
+      return Math.abs(t.clientX - r.left - r.width / 2) <= video.videoWidth * k / 2 + EDGE
+        && Math.abs(t.clientY - r.top - r.height / 2) <= video.videoHeight * k / 2 + EDGE;
+    }
     function aim(t) {
       const p = spot(t);
       if (!p) return false;
       at.x = p.x; at.y = p.y;
-      return p.inside;
+      return onPicture(t);
     }
     function push(dx, dy) { // the pointer moves with the finger, faster when the finger is fast
       const r = video.getBoundingClientRect();
@@ -159,34 +222,43 @@ if (desk.phone) (() => {
     const mid = (l) => ({ clientX: (l[0].clientX + l[1].clientX) / 2, clientY: (l[0].clientY + l[1].clientY) / 2 });
     const apart = (l) => Math.hypot(l[0].clientX - l[1].clientX, l[0].clientY - l[1].clientY);
 
+    // Another finger may be holding a mouse button below the picture
+    const on = (e) => [...e.touches].filter((t) => area.contains(t.target) && !back.contains(t.target));
+
     area.addEventListener('touchstart', (e) => {
       if (e.target.closest('.palette') || drawing) return;
       e.preventDefault();
+      // A touch that closes something open must not also click there
+      const closing = !tips.hidden || !!document.querySelector('[data-menu][aria-expanded="true"]');
       menu('');
+      const fingers = on(e);
       tips.hidden = true;
-      if (e.touches.length === 1) {
-        const t = e.touches[0];
-        g = { x0: t.clientX, y0: t.clientY, x: t.clientX, y: t.clientY, t: Date.now(), n: 1 };
+      if (fingers.length === 1) {
+        const t = fingers[0];
+        // The black room around the picture is always a touchpad
+        g = { x0: t.clientX, y0: t.clientY, x: t.clientX, y: t.clientY, t: Date.now(), n: 1, pad: mouse || !onPicture(t), closing };
         const me = g;
-        g.hold = setTimeout(() => { if (g === me && can() && (mouse || aim(t))) { me.held = true; if (!mouse) point(); buzz(); } }, 450);
-      } else if (g && e.touches.length === 2) {
+        g.hold = setTimeout(() => { if (g === me && can() && !pressed.size && (me.pad || aim(t))) { me.held = true; if (!me.pad) point(); buzz(); } }, 450);
+      } else if (g && fingers.length === 2) {
         clearTimeout(g.hold);
         if (g.drag) { button(0, 0); g.drag = false; }
-        const m = mid(e.touches);
-        g = { n: 2, t: g.t, first: g, d0: apart(e.touches), d: apart(e.touches), x0: m.clientX, y0: m.clientY, x: m.clientX, y: m.clientY, late: g.moved || g.held };
+        const m = mid(fingers);
+        g = { n: 2, t: g.t, first: g, d0: apart(fingers), d: apart(fingers), x0: m.clientX, y0: m.clientY, x: m.clientX, y: m.clientY, late: g.moved || g.held, pad: g.pad, closing: g.closing };
       }
     }, { passive: false });
 
     area.addEventListener('touchmove', (e) => {
       if (!g || drawing) return;
       e.preventDefault();
+      const fingers = on(e);
+      if (!fingers.length) return;
       if (g.n === 2) {
-        if (e.touches.length < 2) return;
-        const m = mid(e.touches);
-        const d = apart(e.touches);
+        if (fingers.length < 2) return;
+        const m = mid(fingers);
+        const d = apart(fingers);
         if (!g.kind) {
           if (Math.abs(d - g.d0) > 22) g.kind = 'zoom';
-          else if (Math.hypot(m.clientX - g.x0, m.clientY - g.y0) > 12) { g.kind = 'scroll'; if (can() && !mouse && aim(m)) point(); }
+          else if (Math.hypot(m.clientX - g.x0, m.clientY - g.y0) > 12) { g.kind = 'scroll'; if (can() && !g.pad && aim(m)) point(); }
         }
         const [dx, dy] = [m.clientX - g.x, m.clientY - g.y];
         if (g.kind === 'zoom') {
@@ -197,43 +269,43 @@ if (desk.phone) (() => {
         Object.assign(g, { x: m.clientX, y: m.clientY, d });
         return;
       }
-      const t = e.touches[0];
+      const t = fingers[0];
       const [dx, dy] = [t.clientX - g.x, t.clientY - g.y];
       if (!g.moved) {
         if (Math.hypot(t.clientX - g.x0, t.clientY - g.y0) < 9) return;
         g.moved = true;
         clearTimeout(g.hold);
         if (can() && g.held) { point(); button(0, 1); g.drag = true; }
-        else if (can() && !mouse && z.s === 1 && aim({ clientX: g.x0, clientY: g.y0 })) point();
+        else if (can() && !g.pad && z.s === 1 && aim({ clientX: g.x0, clientY: g.y0 })) point();
         wheelX = wheelY = 0;
       }
       g.x = t.clientX; g.y = t.clientY;
-      if (mouse) { if (can()) push(dx, dy); }
+      if (g.pad) { if (can()) push(dx, dy); }
       else if (g.drag) { aim(t); move(); }
       else if (z.s > 1) { z.x += dx; z.y += dy; place(); }
       else if (can()) scroll(dx, dy);
     }, { passive: false });
 
     function up(e) {
-      if (!g || e.touches.length > 0 && g.n === 1) return;
-      if (e.touches.length) return; // the second finger is still down
+      const fingers = on(e);
+      if (!g || fingers.length > 0 && g.n === 1) return;
+      if (fingers.length) return; // the second finger is still down
       const was = g;
       g = null;
       clearTimeout(was.hold);
       if (was.drag) { point(); button(0, 0); return; }
-      if (!can() || e.type === 'touchcancel') return;
+      if (!can() || e.type === 'touchcancel' || pressed.size) return;
       if (was.n === 2) {
-        if (!was.kind && !was.late && Date.now() - was.t < 400 && (mouse || aim({ clientX: was.first.x0, clientY: was.first.y0 }))) click(2);
+        if (!was.kind && !was.late && Date.now() - was.t < 400 && !was.closing && (was.pad || aim({ clientX: was.first.x0, clientY: was.first.y0 }))) click(2);
         return;
       }
-      if (was.moved) return;
-      if (was.held) { click(2); setRight(false); return; }
+      if (was.moved || was.closing) return;
+      if (was.held) { click(2); return; }
       // Windows takes two clicks for a double click only at the same place
-      const again = Date.now() - tapped.t < 400 && Math.hypot(was.x0 - tapped.x, was.y0 - tapped.y) < 28;
-      if (!mouse) { if (again) Object.assign(at, tapped.at); else if (!aim({ clientX: was.x0, clientY: was.y0 })) return; }
-      tapped = { t: Date.now(), x: was.x0, y: was.y0, at: { ...at } };
-      click(nextRight ? 2 : 0);
-      setRight(false);
+      const again = Date.now() - tapped.t < 400 && tapped.pad === was.pad && Math.hypot(was.x0 - tapped.x, was.y0 - tapped.y) < 28;
+      if (!was.pad) { if (again) Object.assign(at, tapped.at); else if (!aim({ clientX: was.x0, clientY: was.y0 })) return; }
+      tapped = { t: Date.now(), pad: was.pad, x: was.x0, y: was.y0, at: { ...at } };
+      click(0);
     }
     area.addEventListener('touchend', up);
     area.addEventListener('touchcancel', up);
@@ -246,26 +318,79 @@ if (desk.phone) (() => {
       if (!can()) return;
       tap(...held, ...codes);
       held.clear();
-      for (const b of row.children) b.removeAttribute('aria-pressed');
+      showHeld();
     }
+    const showHeld = () => { for (const b of document.querySelectorAll('[data-mod]')) b.setAttribute('aria-pressed', held.has(b.dataset.mod)); };
     const KEYS = [['نسخ', 'ControlLeft', 'KeyC'], ['لصق', 'ControlLeft', 'KeyV'], ['قص', 'ControlLeft', 'KeyX'], ['تراجع', 'ControlLeft', 'KeyZ'], ['تحديد الكل', 'ControlLeft', 'KeyA'],
       ['⌫', 'Backspace'], ['↵', 'Enter'], ['Esc', 'Escape'], ['Tab', 'Tab'], ['Ctrl', null, 'ControlLeft'], ['Alt', null, 'AltLeft'], ['Shift', null, 'ShiftLeft'], ['Win', 'MetaLeft'],
       ['←', 'ArrowLeft'], ['↑', 'ArrowUp'], ['↓', 'ArrowDown'], ['→', 'ArrowRight'], ['Del', 'Delete'], ['Home', 'Home'], ['End', 'End'], ['PgUp', 'PageUp'], ['PgDn', 'PageDown'],
       ...Array.from({ length: 12 }, (_, i) => [`F${i + 1}`, `F${i + 1}`])];
+    const latch = (b, code) => { b.dataset.mod = code; b.addEventListener('click', () => { if (!held.delete(code)) held.add(code); showHeld(); }); };
     const REPEAT = new Set(['Backspace', 'Delete', 'ArrowLeft', 'ArrowUp', 'ArrowDown', 'ArrowRight']);
     for (const [name, ...codes] of KEYS) {
       const b = make('button', '', name);
-      // Pressing a key must not close the phone's own keyboard
-      b.addEventListener('mousedown', (e) => e.preventDefault());
-      if (codes[0] === null) b.addEventListener('click', () => { const on = !held.delete(codes[1]); if (on) held.add(codes[1]); b.setAttribute('aria-pressed', on); });
-      else b.addEventListener('click', () => key(...codes));
-      if (REPEAT.has(codes[0])) {
-        let timer;
-        b.addEventListener('pointerdown', () => { clearInterval(timer); timer = setTimeout(() => { timer = setInterval(() => key(...codes), 70); }, 450); });
-        for (const t of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(t, () => { clearTimeout(timer); clearInterval(timer); });
-      }
+      if (codes[0] === null) { still(b); latch(b, codes[1]); }
+      else if (REPEAT.has(codes[0])) repeat(b, () => key(...codes));
+      else { still(b); b.addEventListener('click', () => key(...codes)); }
       row.append(b);
     }
+
+    // ---- the keyboard of a computer ----
+    // The letters are places on the keyboard: the language chosen there decides what they write
+    const AR = 'ضصثقفغعهخحجدشسيبلاتنمكطئءؤرلاىةوزظذ';
+    const L = (codes, from) => { let i = from; return codes.map(([name, code]) => { const two = code === 'KeyB'; const a = AR.slice(i, i + (two ? 2 : 1)); i += two ? 2 : 1; return [name, code, a]; }); };
+    const letterKeys = (t) => [...t].map((c) => [c, `Key${c}`]);
+    const ESCAPE = ['Esc', 'Escape'];
+    const PAGES = [[
+      [...'1234567890'].map((d) => [d, `Digit${d}`]).concat([['-', 'Minus'], ['=', 'Equal']]),
+      L([...letterKeys('QWERTYUIOP'), ['[', 'BracketLeft'], [']', 'BracketRight']], 0),
+      [...L([...letterKeys('ASDFGHJKL'), [';', 'Semicolon'], ["'", 'Quote']], 12), ['⌫', 'Backspace']],
+      [['⇧', 'ShiftLeft', '', 1.3], ...L([...letterKeys('ZXCVBNM'), [',', 'Comma'], ['.', 'Period'], ['/', 'Slash'], ['`', 'Backquote']], 23)],
+      [['F1…', 'page', '', 1.3], ['Ctrl', 'ControlLeft', '', 1.3], ['Win', 'MetaLeft', '', 1.2], ['Alt', 'AltLeft', '', 1.2], ['مسافة', 'Space', '', 3], ['ع/En', 'language', '', 1.4], ['↵', 'Enter', '', 1.6]],
+    ], [
+      [ESCAPE, ...[1, 2, 3, 4, 5, 6].map((n) => [`F${n}`, `F${n}`])],
+      [['Tab', 'Tab'], ...[7, 8, 9, 10, 11, 12].map((n) => [`F${n}`, `F${n}`])],
+      [['Caps', 'CapsLock'], ['Ins', 'Insert'], ['Home', 'Home'], ['PgUp', 'PageUp'], ['PrtSc', 'PrintScreen'], ['Menu', 'ContextMenu'], ['⌫', 'Backspace']],
+      [['⇧', 'ShiftLeft'], ['Del', 'Delete'], ['End', 'End'], ['PgDn', 'PageDown'], ['\\', 'Backslash'], ['↑', 'ArrowUp'], ['↵', 'Enter']],
+      [['ABC', 'page'], ['Ctrl', 'ControlLeft'], ['Win', 'MetaLeft'], ['Alt', 'AltLeft'], ['←', 'ArrowLeft'], ['↓', 'ArrowDown'], ['→', 'ArrowRight']],
+    ]];
+    const NAMES = { page: 'تبديل بين الأحرف ومفاتيح الوظائف', language: 'تبديل اللغة على الكمبيوتر', Backspace: 'مسح', Enter: 'إدخال', ArrowUp: 'أعلى', ArrowDown: 'أسفل', ArrowLeft: 'يسار', ArrowRight: 'يمين', ShiftLeft: 'Shift' };
+    for (const rows of PAGES) {
+      const sheet = make('div', 'sheet');
+      sheet.hidden = pc.children.length > 0;
+      for (const keys of rows) {
+        const r = make('div', 'pcrow');
+        for (const [name, code, arabic, wide] of keys) {
+          const b = make('button', '', name, NAMES[code]);
+          b.dataset.key = code;
+          if (arabic) b.append(make('small', '', arabic));
+          if (wide) b.style.flexGrow = wide;
+          if (code === 'page') { still(b); b.addEventListener('click', () => { for (const x of pc.children) x.hidden = !x.hidden; }); }
+          else if (code === 'language') { still(b); b.addEventListener('click', () => { if (can()) tap('AltLeft', 'ShiftLeft'); }); }
+          else if (code === 'MetaLeft') { // alone it opens Start; held with another key it is a shortcut
+            still(b);
+            b.dataset.mod = code;
+            b.addEventListener('pointerdown', () => { held.add(code); showHeld(); });
+            for (const t of ['pointerup', 'pointercancel']) b.addEventListener(t, () => { if (held.delete(code) && t === 'pointerup' && can()) key(code); showHeld(); });
+          } else if (/^(Control|Alt|Shift)Left$/.test(code)) { still(b); latch(b, code); }
+          else repeat(b, () => key(code));
+          r.append(b);
+        }
+        sheet.append(r);
+      }
+      pc.append(sheet);
+    }
+    function openPc(on) {
+      if (on === !pc.hidden) return;
+      if (on) { openKeys(false); if (low()) openMice(false); }
+      pc.hidden = !on;
+      board.setAttribute('aria-pressed', on);
+      root.classList.toggle('panel-open', on);
+      held.clear();
+      showHeld();
+      place();
+    }
+    board.addEventListener('click', () => openPc(pc.hidden));
 
     // A program there that takes text gets each letter as it is typed. An older
     // one gets the whole line, by way of its clipboard.
@@ -304,11 +429,18 @@ if (desk.phone) (() => {
       text.value = sent = '';
     });
     function openKeys(on) {
+      if (on) { openPc(false); if (low()) openMice(false); }
       box.hidden = !on;
       typing.setAttribute('aria-pressed', on);
-      if (on) text.focus(); else { text.blur(); held.clear(); for (const b of row.children) b.removeAttribute('aria-pressed'); }
+      if (on) { text.focus(); desk.call('phone:keyboard'); } else { text.blur(); held.clear(); showHeld(); }
       place();
     }
+    // Away with everything, and back with one small button on the picture
+    const closePanels = () => { openKeys(false); openPc(false); openMice(false); };
+    function showDock(on) { if (!on) closePanels(); dock.hidden = !on; back.hidden = on; place(); }
+    hide.addEventListener('click', () => { tips.hidden = true; showDock(false); });
+    back.addEventListener('click', () => showDock(true));
+    text.addEventListener('click', () => desk.call('phone:keyboard')); // closed with the phone's own button
     typing.addEventListener('click', () => openKeys(box.hidden));
 
     // ---- the session ----
@@ -316,8 +448,8 @@ if (desk.phone) (() => {
       peer.addEventListener('ctl', ({ detail: m }) => {
         if (m.k !== 'info') return;
         setLive(m.text === true);
-        for (const b of [typing, touch, right]) b.disabled = !perms.control;
-        if (!perms.control) openKeys(false);
+        for (const b of [typing, board, buttons, touch]) b.disabled = !perms.control;
+        if (!perms.control) closePanels();
       });
       peer.addEventListener('open', () => {
         dock.hidden = info.mode !== 'control';
@@ -331,7 +463,7 @@ if (desk.phone) (() => {
     for (const t of ['resize', 'loadedmetadata']) video.addEventListener(t, place);
     new ResizeObserver(place).observe(area);
     // When the end cover shows, nothing of this belongs on the screen
-    new MutationObserver(() => { if (!$('over').hidden) { dock.hidden = true; openKeys(false); tips.hidden = true; if (full) setFull(false); } }).observe($('over'), { attributes: true, attributeFilter: ['hidden'] });
+    new MutationObserver(() => { if (!$('over').hidden) { dock.hidden = back.hidden = true; closePanels(); tips.hidden = true; if (full) setFull(false); } }).observe($('over'), { attributes: true, attributeFilter: ['hidden'] });
 
     // Full screen here means without the phone's own bars and without ours
     let full = false;
@@ -345,6 +477,8 @@ if (desk.phone) (() => {
       else if (!tips.hidden) tips.hidden = true;
       else if (full) setFull(false);
       else if (!box.hidden) openKeys(false);
+      else if (!pc.hidden) openPc(false);
+      else if (!mice.hidden) openMice(false);
       else if (drawing) draw(false);
       else if (!$('side').hidden && !document.body.classList.contains('talk')) togglePanel(false);
       else return false;

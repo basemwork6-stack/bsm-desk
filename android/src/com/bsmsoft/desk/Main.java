@@ -23,6 +23,7 @@ import android.provider.Settings;
 import android.util.Log;
 import android.view.View;
 import android.view.WindowManager;
+import android.view.inputmethod.InputMethodManager;
 import android.webkit.MimeTypeMap;
 import android.webkit.PermissionRequest;
 import android.webkit.RenderProcessGoneDetail;
@@ -171,6 +172,14 @@ public class Main extends Activity {
             case "open": open(id, m.getString("url")); break;
             case "close": close(id); break;
             case "eval": { WebView w = pages.get(id); if (w != null) w.evaluateJavascript(text, null); break; }
+            case "keyboard": {
+                WebView w = top();
+                if (w == null) break;
+                w.requestFocus();
+                // A moment later, when the page has moved its focus into the field
+                w.postDelayed(() -> ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(w, 0), 80);
+                break;
+            }
             case "full": full = m.getBoolean("on"); applyFull(); break;
             case "awake": awake(m.getBoolean("on")); break;
             case "clip-write":

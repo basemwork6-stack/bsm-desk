@@ -874,8 +874,9 @@ func init() {
 			}
 			return nil, nil
 		}},
-		"session:focus": {"view", func(a *app, s *session, x args) (any, error) { s.focused = time.Now(); return nil, nil }},
-		"session:wake":  {"view", func(a *app, s *session, x args) (any, error) { go wake(a.macsOf(s.peerID)); return nil, nil }},
+		"phone:keyboard": {"view", func(a *app, s *session, x args) (any, error) { showKeyboard(); return nil, nil }},
+		"session:focus":  {"view", func(a *app, s *session, x args) (any, error) { s.focused = time.Now(); return nil, nil }},
+		"session:wake":   {"view", func(a *app, s *session, x args) (any, error) { go wake(a.macsOf(s.peerID)); return nil, nil }},
 		"session:hangup": {"view", func(a *app, s *session, x args) (any, error) {
 			if s.link != nil {
 				s.link.Close("ended")

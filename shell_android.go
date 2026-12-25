@@ -87,6 +87,7 @@ func Java_com_bsmsoft_desk_Core_start(env *C.JNIEnv, _ C.jclass, config C.jbyteA
 	log.Print("started, version ", version)
 	clipboardWrite = func(t string) error { _, err := ask("clip-write", t); return err }
 	moreBroadcast = func() []net.IP { ips, _ := broadcasts.Load().([]net.IP); return ips }
+	showKeyboard = func() { emit(map[string]any{"op": "keyboard"}) }
 	set := loadSettings(dataDir)
 	if set.Name == "" {
 		set.Name = c.Name
@@ -236,7 +237,7 @@ func shellTooltip(string)                 {}
 func runShell(string, bool, bool, string) {}
 func seal(b []byte) ([]byte, error)       { return b, nil } // the app's own storage is closed to other apps
 func unseal(b []byte) ([]byte, error)     { return b, nil }
-func systemState() map[string]any         { return map[string]any{"phone": true} }
+func systemState() map[string]any         { return map[string]any{"phone": true, "build": phoneBuild} }
 
 // What only a computer has.
 var errPhone = errors.New("not on a phone")

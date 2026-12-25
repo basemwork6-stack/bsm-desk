@@ -300,7 +300,7 @@ function render(s) {
   $('keepawake').checked = s.keepAwake;
   renderLicense(s.license);
   renderRecords(s);
-  $('version').textContent = `v${s.version}`;
+  $('version').textContent = `v${s.version}${s.system.build ? `.${s.system.build}` : ''}`;
   if (first) { $('server').value = s.server; $('name').value = s.name; }
 }
 

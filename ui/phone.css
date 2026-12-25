@@ -60,11 +60,25 @@
 .phone .term input { flex:1 1 70%; }
 .phone.full .bar { display:none; }
 
-.dock,.keys,.tips { display:none; }
-.phone .dock,.phone .keys,.phone .tips { background:var(--card); border-top:1px solid var(--line); flex:none; }
+.dock,.keys,.tips,.pc,.mice,.dockback { display:none; }
+.phone .dock,.phone .keys,.phone .tips,.phone .pc,.phone .mice { background:var(--card); border-top:1px solid var(--line); flex:none; }
 .phone .dock { display:flex; gap:4px; padding:4px 6px; overflow-x:auto; scrollbar-width:none; }
-.phone .dock button { flex:1 0 auto; padding:4px 11px; font-size:14px; }
-.phone .dock [aria-pressed=true],.phone .keyrow [aria-pressed=true] { background:var(--brand); border-color:var(--brand); color:var(--brand-ink); }
+.phone .dock button { flex:1 0 auto; min-width:46px; padding:3px 4px; font-size:11.5px; line-height:1.25; display:grid; justify-items:center; align-content:center; gap:1px; border-color:transparent; background:none; color:var(--navy); }
+.phone .dock svg { width:22px; height:22px; }
+.phone .dock button:last-child { position:sticky; inset-inline-end:-6px; background:var(--card); border-radius:0; border-inline-start-color:var(--line); }
+.phone .mice { display:flex; gap:5px; padding:6px; touch-action:none; }
+.phone .mice button { flex:1.5 1 0; min-width:0; min-height:50px; padding:4px 2px; font-size:14px; touch-action:none; background:var(--bg); }
+.phone .mice .wheel { flex-grow:1; }
+.phone .mice .down { background:var(--brand); color:var(--brand-ink); }
+.phone .pc { display:block; padding:5px 3px; background:var(--soft); touch-action:none; }
+.phone .pcrow { display:flex; gap:3px; }
+.phone .pcrow + .pcrow { margin-top:4px; }
+.phone .pcrow button { flex:1 1 0; min-width:0; min-height:42px; padding:0; border-radius:6px; font-size:14px; line-height:1.1; position:relative; touch-action:none; overflow:hidden; }
+.phone .pcrow button:active { background:var(--brand); color:var(--brand-ink); }
+.phone .pcrow small { display:block; font-size:12px; color:var(--accent); }
+.phone .pcrow button:active small { color:inherit; }
+.phone .dockback { display:grid; place-items:center; position:absolute; bottom:12px; inset-inline-start:12px; z-index:2; width:48px; height:48px; padding:0; border-radius:50%; background:var(--brand); border-color:#fff8; color:#fff; opacity:.75; }
+.phone .dock [aria-pressed=true],.phone .keyrow [aria-pressed=true],.phone .pcrow [aria-pressed=true] { background:var(--brand); border-color:var(--brand); color:var(--brand-ink); }
 .phone .keys { display:block; }
 .phone .tips { display:block; padding:10px 14px; font-size:14px; }
 .phone .tips p + p { margin-top:5px; }
@@ -74,7 +88,13 @@
 .phone .keyrow button { flex:none; min-width:44px; padding:4px 10px; font-size:14px; }
 @media (orientation:landscape) and (max-height:500px) {
   .phone button,.phone button.ico { min-height:36px; }
-  .phone .dock button,.phone .keyrow button { padding-block:2px; }
+  .phone .dock button { min-height:32px; display:flex; align-items:center; justify-content:center; gap:5px; padding-block:1px; }
+  .phone .keyrow button { padding-block:2px; }
+  .phone .mice button { min-height:38px; }
+  .phone .pcrow button { min-height:29px; font-size:13px; }
+  .phone .pcrow small { display:inline; margin-inline-start:4px; }
+  .phone .pcrow + .pcrow { margin-top:3px; }
+  .phone.panel-open .bar { display:none; }
   .phone .main.session header { display:none; } /* the back button leads home */
   .phone .view .side { inset:0 auto 0 0; width:340px; height:auto; border-radius:0; }
 }

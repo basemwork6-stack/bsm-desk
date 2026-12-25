@@ -620,11 +620,8 @@ async function phone() {
   await sleep(500);
   await tap(await where(0.4, 0.5), 650);
   await until('right click by holding', () => presses(3) === 1, 4000);
-  await v.click('.dock button:nth-child(3)');
-  await tap(await where(0.3, 0.5));
-  await until('right click by button', () => presses(3) === 2, 4000);
   assert.equal(presses(1), 3);
-  step('tap, double tap, long press, right button');
+  step('tap, double tap, long press');
 
   const a = await where(0.3, 0.5);
   await drag(a, [a[0], a[1] - 90]);
@@ -645,11 +642,11 @@ async function phone() {
   await near(640, 400, 6);
   await drag(c, [c[0] + 60, c[1]]);
   assert.ok((await where(0.5, 0.5))[0] > c[0] + 30, 'the picture follows the finger');
-  await v.click('.dock button:nth-child(4)');
+  await v.click('.dock [title="إلغاء التكبير وعرض الشاشة كاملة"]');
   assert.equal(await v.evaluate(() => video.style.transform), '');
   step('zoom, pan, click while zoomed');
 
-  await v.click('.dock button:nth-child(2)');
+  await v.click('.dock [title^="تبديل طريقة"]');
   const from = mouse();
   const mid = await where(0.5, 0.5);
   await drag(mid, [mid[0] - 50, mid[1] + 20]);
@@ -663,11 +660,111 @@ async function phone() {
   const rights = presses(3);
   await touch('touchStart', mid); await touch('touchStart', mid, [mid[0] + 50, mid[1]]); await sleep(60); await touch('touchEnd');
   await until('two fingers', () => presses(3) === rights + 1, 4000);
-  await v.click('.dock button:nth-child(2)');
+  await v.click('.dock [title^="تبديل طريقة"]');
   step('touchpad way');
 
+  // The black room around the picture moves the pointer, also when touching the picture means clicking there
+  const edges = await v.evaluate(() => {
+    const r = video.getBoundingClientRect();
+    const h = video.videoHeight * Math.min(r.width / video.videoWidth, r.height / video.videoHeight);
+    return { bottom: r.top + (r.height + h) / 2, end: r.bottom };
+  });
+  assert.ok(edges.end - edges.bottom > 100, 'there is black room');
+  await tap(await where(0.5, 0.5));
+  await near(640, 400, 6);
+  await sleep(500);
+  const foot = await where(0.5, 1);
+  const black = [foot[0], foot[1] + 60];
+  const [l0, r0, w0] = [presses(1), presses(3), presses(4) + presses(5)];
+  await drag(black, [black[0] - 50, black[1] + 20]);
+  await until('pointer pushed from the black room', () => mouse()[0] < 580 && mouse()[1] > 415, 4000);
+  assert.deepEqual([presses(1), presses(3), presses(4) + presses(5)], [l0, r0, w0], 'only moves');
+  const rest = mouse();
+  await sleep(500);
+  await tap(black);
+  await until('click from the black room', () => presses(1) === l0 + 1, 4000);
+  assert.ok(Math.abs(mouse()[0] - rest[0]) < 4 && Math.abs(mouse()[1] - rest[1]) < 4, 'where the pointer is');
+  await sleep(500);
+  await v.click('.dock [title="طريقة الاستخدام"]');
+  await tap(black);
+  await sleep(400);
+  assert.equal(presses(1), l0 + 1, 'closing the help does not click');
+  step('pointer moved from the black room');
+
+  const show = (label) => v.click(`.dock [title="${label}"]`);
   await tap(await where(0.3, 0.4));
-  await v.click('.dock button:nth-child(1)');
+  await near(384, 320);
+  await show('أزرار الماوس');
+  await A.main.screenshot({ path: `${shots}/p-mice.png` });
+  await fits(v, 'mouse buttons');
+  const middle = async (sel) => { const f = await A.main.locator('iframe.on').boundingBox(); const [x, y] = await v.evaluate((q) => { const b = document.querySelector(q).getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; }, sel); return [f.x + x, f.y + y]; };
+  const n = [1, 2, 3, 4, 5].reduce((o, b) => ({ ...o, [b]: presses(b) }), {});
+  await tap(await middle('[title="الزر الأيمن"]'));
+  await until('right', () => presses(3) === n[3] + 1, 4000);
+  await tap(await middle('[title="الزر الأوسط"]'));
+  await until('middle', () => presses(2) === n[2] + 1, 4000);
+  await tap(await middle('[title="نقر مزدوج"]'));
+  await until('double', () => presses(1) === n[1] + 2, 4000);
+  await tap(await middle('[title="تمرير لأسفل"]'), 800);
+  await until('wheel repeats', () => presses(5) >= n[5] + 3, 4000);
+  // One finger holds the left button, another moves the pointer
+  const hold = await middle('[title="الزر الأيسر"]');
+  const pad = await where(0.6, 0.6);
+  const start = mouse();
+  await sleep(700); // the last wheel steps
+  const ups = count(/ButtonRelease event/g);
+  await touch('touchStart', hold);
+  await until('held', () => presses(1) === n[1] + 3, 4000);
+  await touch('touchStart', hold, pad);
+  for (let i = 1; i <= 8; i++) { await touch('touchMove', hold, [pad[0] - i * 3, pad[1] + i * 2]); await sleep(25); }
+  await until('dragging', () => mouse()[0] < start[0] - 40, 4000);
+  assert.equal(count(/ButtonRelease event/g), ups, 'still held');
+  await touch('touchEnd', hold);
+  await sleep(150);
+  assert.equal(presses(1), n[1] + 3, 'lifting the second finger is no click');
+  await touch('touchEnd');
+  await until('released', () => count(/ButtonRelease event/g) === ups + 1, 4000);
+  await show('أزرار الماوس');
+  assert.equal(await v.evaluate(() => document.querySelector('.dock [title^="تبديل طريقة"]').textContent), 'لمس');
+  step('mouse buttons, and dragging with two fingers');
+
+  await tap(await where(0.3, 0.4));
+  await show('لوحة مفاتيح الكمبيوتر');
+  await sleep(200);
+  await A.main.screenshot({ path: `${shots}/p-pc.png` });
+  await fits(v, 'computer keyboard');
+  const press = async (code, ms) => tap(await middle(`.sheet:not([hidden]) [data-key=${code}]`), ms);
+  const typed = (re, what) => until(what, () => re.test(events()), 4000);
+  await press('KeyQ'); await typed(/keysym 0x71, q\)/, 'q');
+  await press('ShiftLeft'); await press('KeyW'); await typed(/keysym 0x57, W\)/, 'W');
+  await press('KeyE'); await typed(/keysym 0x65, e\)/, 'Shift only for one key');
+  await press('ControlLeft'); await press('KeyG'); await typed(/state 0x4, keycode \d+ \(keysym 0x67, g\)/, 'Ctrl+G');
+  await press('Space'); await typed(/, space\)/, 'space');
+  const wins = count(/Super_L/g);
+  await press('MetaLeft'); await until('Win alone', () => count(/Super_L/g) >= wins + 2, 4000);
+  await press('page');
+  await A.main.screenshot({ path: `${shots}/p-fn.png` });
+  await fits(v, 'function keys');
+  await press('F5'); await typed(/, F5\)/, 'F5');
+  await press('ArrowLeft', 800); await until('arrow repeats', () => count(/, Left\)/g) >= 6, 4000);
+  await press('ControlLeft'); await press('AltLeft'); await press('Delete'); await typed(/state 0xc, keycode \d+ \(keysym 0xffff, Delete\)/, 'Ctrl+Alt+Del keys');
+  await press('page');
+  await A.main.setViewportSize({ width: 720, height: 360 });
+  await sleep(300);
+  await A.main.screenshot({ path: `${shots}/p-pc-wide.png` });
+  assert.ok(await v.evaluate(() => document.getElementById('screen').clientHeight) > 90, 'the picture stays in sight');
+  await A.main.setViewportSize({ width: 360, height: 720 });
+  await show('إخفاء هذا الشريط');
+  await sleep(200);
+  await A.main.screenshot({ path: `${shots}/p-hidden.png` });
+  for (const x of ['.dock', '.pc', '.keys', '.mice']) assert.equal(await v.isVisible(x), false, x);
+  await v.click('.dockback');
+  assert.equal(await v.isVisible('.dock'), true);
+  step('computer keyboard, function keys, all hidden and back');
+
+
+  await tap(await where(0.3, 0.4));
+  await show('لوحة مفاتيح الجوال');
   await sleep(300);
   await A.main.screenshot({ path: `${shots}/p-keys.png` });
   await fits(v, 'session');

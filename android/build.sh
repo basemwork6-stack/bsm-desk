@@ -3,6 +3,7 @@
 # Go, a JDK and ImageMagick. KEY is the signing key: every update must be signed with the same one.
 set -euo pipefail
 : "${SERVER=wss://bsm-desk.bsmsoft8.workers.dev/}" "${ABIS=arm64-v8a armeabi-v7a}" "${OUT=dist/BSM-Desk.apk}" "${DEBUG=}"
+REV=1 # raise it for each new app of the same version; back to 0 with a new version
 : "${KEY:?set KEY to BSM-Desk-android.p12}"
 cd "$(dirname "$0")/.."
 T=$ANDROID_HOME/build-tools/35.0.1
@@ -10,7 +11,8 @@ JAR=$ANDROID_HOME/platforms/android-35/android.jar
 NDK=$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin
 name=$(sed -n 's/^\tversion  *= "\(.*\)"/\1/p' app.go)
 IFS=. read -r a b c <<<"$name"
-code=$((a * 10000 + b * 100 + c))
+code=$((a * 1000000 + b * 10000 + c * 100 + REV))
+[ $REV = 0 ] || name=$name.$REV
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 mkdir -p "$W/res" "$W/gen" "$W/classes" "$W/apk/lib" "$(dirname "$OUT")"
 cp -r android/res/. "$W/res"
@@ -25,7 +27,7 @@ for abi in $ABIS; do
     x86_64) arch=amd64 cc=x86_64-linux-android24-clang ;;
   esac
   CGO_ENABLED=1 GOOS=android GOARCH=$arch GOARM=7 CC=$NDK/$cc go build -buildmode=c-shared -trimpath \
-    -ldflags "-s -w -X main.defaultServer=$SERVER" -o "$W/apk/lib/$abi/libbsmdesk.so" .
+    -ldflags "-s -w -X main.defaultServer=$SERVER -X main.phoneBuild=${REV#0}" -o "$W/apk/lib/$abi/libbsmdesk.so" .
   rm "$W/apk/lib/$abi/libbsmdesk.h"
 done
 "$T/aapt2" compile --dir "$W/res" -o "$W/res.zip"
