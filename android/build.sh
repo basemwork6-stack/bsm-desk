@@ -3,7 +3,7 @@
 # Go, a JDK and ImageMagick. KEY is the signing key: every update must be signed with the same one.
 set -euo pipefail
 : "${SERVER=wss://bsm-desk.bsmsoft8.workers.dev/}" "${ABIS=arm64-v8a armeabi-v7a}" "${OUT=dist/BSM-Desk.apk}" "${DEBUG=}"
-REV=1 # raise it for each new app of the same version; back to 0 with a new version
+REV=0 # raise it for each new app of the same version; back to 0 with a new version
 : "${KEY:?set KEY to BSM-Desk-android.p12}"
 cd "$(dirname "$0")/.."
 T=$ANDROID_HOME/build-tools/35.0.1

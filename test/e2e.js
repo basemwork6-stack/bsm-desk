@@ -990,6 +990,7 @@ async function phone() {
   await v.click('#fsget');
   await until('taken by the phone', () => fs.existsSync(path.join(A.inbox, 'صورة (1).bin')) && fs.readFileSync(path.join(A.inbox, 'صورة (1).bin')).equals(fs.readFileSync(doc)));
   await sleep(300);
+  assert.ok(await v.evaluate(() => { const [l, r] = [document.getElementById('log'), document.getElementById('log').lastElementChild].map((x) => x.getBoundingClientRect()); return l.height > 60 && r.bottom <= l.bottom + 2 && r.top >= l.top - 2; }), 'the file that came is in sight');
   await A.main.screenshot({ path: `${shots}/p-files2.png` });
   await A.main.evaluate(() => phoneBack());
   await A.main.evaluate(() => phoneBack());

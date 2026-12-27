@@ -113,3 +113,4 @@
 .phone .stage:has(.files2:not([hidden])) { flex-direction:column; }
 .phone .view .stage:has(.files2:not([hidden])) .side { position:static; width:auto; height:38%; border-radius:0; }
 .phone .stage:has(.files2:not([hidden])) ~ *,.phone .stage:has(.files2:not([hidden])) .dockback { display:none; }
+.phone .stage:has(.files2:not([hidden])) :is(#callbar,#pick,#print) { display:none; }

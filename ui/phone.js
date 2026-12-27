@@ -103,6 +103,9 @@ if (desk.phone) (() => {
     $('screen').parentElement.after(tips, box, pc, mice, dock);
     $('screen').parentElement.append(back);
 
+    // The newest message or file stays in sight when its panel opens or shrinks
+    new ResizeObserver(() => { $('log').scrollTop = $('log').scrollHeight; }).observe($('log'));
+
     // ---- how a finger works ----
     let mouse = false; // the finger moves the pointer, like a touchpad
     try { mouse = localStorage.getItem('touch') === 'mouse'; } catch { /* no storage */ }
