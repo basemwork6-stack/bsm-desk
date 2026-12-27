@@ -39,8 +39,8 @@ type injector struct {
 	keyed   int
 }
 
-func newInjector() *injector {
-	return &injector{backend: newInputBackend(), keys: map[string]bool{}, buttons: map[int]bool{}}
+func newInjector(b inputBackend) *injector {
+	return &injector{backend: b, keys: map[string]bool{}, buttons: map[int]bool{}}
 }
 
 func limit(v, lo, hi float64) float64 {

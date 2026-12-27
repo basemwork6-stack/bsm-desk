@@ -476,8 +476,9 @@ func (w *nativeWindow) run() {
 	width, height := int32(float64(o.Width)*scale), int32(float64(o.Height)*scale)
 	width, height = min(width, work.R-work.L), min(height, work.B-work.T)
 	x, y := work.L+(work.R-work.L-width)/2, work.T+(work.B-work.T-height)/2
-	if o.Corner {
-		x, y = work.R-width-12, work.B-height-12
+	if o.Corner > 0 { // side by side from the corner, then a little higher over the first ones
+		n, across := int32(o.Corner-1), max(1, (work.R-work.L-12)/(width+12))
+		x, y = work.R-(width+12)*(n%across+1), max(work.T, work.B-height-12-n/across*48)
 	}
 	style, ex := uintptr(overlapped|clipChildren), uintptr(0)
 	if o.Fixed {

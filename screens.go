@@ -98,9 +98,8 @@ func (a *app) closeScreen(h *session) {
 // watchScreen points the visitor's mouse and pen at the screen being shown.
 func (a *app) watchScreen(h *session, s screen) {
 	h.shown = s
-	a.input.releaseAll()
-	a.input.backend.area(s)
-	clearDrawing()
+	h.input.releaseAll()
+	a.wipe(h)
 	log.Printf("showing screen %d, %dx%d at %d,%d", s.N, s.W, s.H, s.X, s.Y)
 	h.push("screen", map[string]any{"n": s.N, "list": screens()})
 }

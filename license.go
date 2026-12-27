@@ -26,6 +26,10 @@ const (
 	ownerKeyFile  = "BSM-Desk-license.key" // looked for in Downloads, then kept sealed in the settings
 )
 
+// Licences are switched off for now: every device may open as many as it likes.
+// "on" brings them back, with the codes and the key that were in use before.
+var licensing = "off"
+
 // The public half of the developer's key. Tests are built with another one.
 var licensePub = "rWFUI7LK5RYP+4ZTfdOIjsHITU+o8tvZOxdMtffyrwQ="
 
@@ -106,6 +110,9 @@ func (a *app) loadOwnerKey() {
 
 // maxSessions is how many devices may be open at once; 0 is no limit.
 func (a *app) maxSessions() int {
+	if licensing != "on" {
+		return 0
+	}
 	h := sha256.Sum256([]byte("bsm-desk own " + a.id))
 	if a.ownerKey != nil || slices.Contains(ownDevices, b64.EncodeToString(h[:])) {
 		return 0
@@ -138,6 +145,9 @@ func (a *app) full(peerID string) bool {
 }
 
 func (a *app) licenseState() map[string]any {
+	if licensing != "on" {
+		return map[string]any{"off": true}
+	}
 	m := map[string]any{"max": a.maxSessions(), "licensed": a.set.License != "", "owner": a.ownerKey != nil}
 	if a.ownerKey != nil {
 		m["issued"] = a.set.Issued

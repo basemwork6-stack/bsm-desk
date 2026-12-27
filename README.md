@@ -17,7 +17,8 @@
 - النسخة الأحدث تغلق النسخة الأقدم عند تشغيلها.
 
 ## عدة أجهزة والتراخيص
-- يمكن فتح عدة أجهزة في الوقت نفسه، لكل جهاز تبويب. من دون ترخيص: جلسة واحدة.
+- يمكن فتح عدة أجهزة في الوقت نفسه، لكل جهاز تبويب. ويمكن أن يدخل حتى 10 أجهزة إلى هذا الجهاز معًا، لكل منها نافذة صغيرة هنا.
+- التراخيص متوقفة الآن، وكل الأجهزة بلا حد. لتفعيلها في نسخة لاحقة: `licensing = "on"` في `license.go`، وتعمل حينها كما يلي (من دون ترخيص: جلسة واحدة).
 - الترخيص رمز موقّع لرقم جهاز واحد، ويحدد عدد الجلسات المفتوحة معًا أو يجعلها بلا حد. يعمل من دون خادم، ولا يمكن إلغاؤه بعد إصداره.
 - يصدر المبرمج التراخيص من الإعدادات على الجهاز الذي فيه ملف `BSM-Desk-license.key` (في التنزيلات عند أول تشغيل). هذا الملف سري ولا يوضع في المستودع.
 
@@ -52,7 +53,7 @@
 Go is the only requirement: `./build.sh` writes `dist/BSM-Desk.exe`. Set `SERVER=wss://.../` to use another numbers server.
 A folder named `BSM-Desk-data` beside the exe keeps that copy's settings and number separate.
 Numbers server: `cd worker && npx wrangler deploy`.
-Tests: `go test .`, and `test/e2e.js` runs copies on virtual Linux screens (PART=1 to 8; part 3 needs a build with a test key: `-ldflags "-X main.licensePub=..."` and OWNER_KEY).
+Tests: `go test .`, and `test/e2e.js` runs copies on virtual Linux screens (PART=1 to 9; part 9 needs LOCK=1; part 3 needs a build with licences on and a test key: `-ldflags "-X main.licensing=on -X main.licensePub=..."` and OWNER_KEY).
 
 ## نسخة أندرويد
 - التطبيق يتحكم بأجهزة ويندوز من الجوال، ويرسل الملفات ويستقبلها ويتصل بالصوت والفيديو. لا يمكن رؤية شاشة الجوال أو التحكم به.

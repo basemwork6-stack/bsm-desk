@@ -5,12 +5,14 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,7 +21,7 @@ import (
 )
 
 const (
-	version    = "2.10.1"
+	version    = "2.11.0"
 	askTimeout = 60 * time.Second
 	maxClip    = 60000
 
@@ -44,7 +46,7 @@ type window interface {
 type windowOptions struct {
 	File, Title   string
 	Width, Height int
-	Corner        bool // bottom corner of the screen
+	Corner        int // 1 is the bottom corner of the screen, 2 the place beside it, and so on
 	OnTop, Fixed  bool
 	Hidden        bool
 	OffScreen     bool   // works without being seen
@@ -83,6 +85,8 @@ type session struct {
 	visit    *visit   // its line in the history
 	locked   bool     // the visitor locked the input here
 	focused  time.Time
+	slot     int       // the place of its window among the guests' windows
+	input    *injector // what this guest holds down here
 	tun      tunnels
 	elevate  bool              // Windows is asking here for administrator rights
 	give     map[string]string // files this window may read, to send them
@@ -108,7 +112,9 @@ type app struct {
 	online    bool
 	ice       []any
 	main      *session
-	incoming  *session
+	guests    []*session // asking to come in, or connected here
+	locker    *session   // whose lock is on the mouse and keyboard here
+	drawer    *session   // who drew last on this screen
 	views     map[*session]bool
 	tabs      map[int]*tab
 	lastTab   int
@@ -127,7 +133,7 @@ type app struct {
 }
 
 func newApp(dataDir, downloads string) (*app, error) {
-	a := &app{jobs: make(chan func(), 256), views: map[*session]bool{}, tabs: map[int]*tab{}, grants: map[string]grant{}, input: newInjector(), downloads: downloads}
+	a := &app{jobs: make(chan func(), 256), views: map[*session]bool{}, tabs: map[int]*tab{}, grants: map[string]grant{}, input: newInjector(newInputBackend()), downloads: downloads}
 	a.set = loadSettings(dataDir)
 	var err error
 	if a.keys, err = a.set.loadKey(); err != nil {
@@ -238,8 +244,10 @@ func (a *app) refresh() {
 		a.main.push("state", a.state())
 	}
 	tip := "BSM Desk – " + a.id
-	if a.incoming != nil && a.incoming.accepted {
-		tip = "BSM Desk – الجهاز " + a.incoming.peerID + " متصل بك"
+	if in := a.connected(); len(in) == 1 {
+		tip = "BSM Desk – الجهاز " + in[0].peerID + " متصل بك"
+	} else if len(in) > 1 {
+		tip = fmt.Sprintf("BSM Desk – عدد الأجهزة المتصلة بك: %d", len(in))
 	}
 	shellTooltip(tip)
 }
@@ -305,25 +313,83 @@ func (a *app) showMain() {
 
 func (a *app) quit() {
 	a.quitting = true
-	if a.incoming != nil && a.incoming.link != nil {
-		a.incoming.link.Close("ended")
+	for _, s := range slices.Clone(a.guests) {
+		s.link.Close("ended")
 	}
 	for s := range a.views {
 		if s.link != nil {
 			s.link.Close("ended")
 		}
 	}
-	a.input.releaseAll()
 	time.Sleep(200 * time.Millisecond) // let the goodbyes leave
 }
 
 // ---------- this computer is being contacted ----------
 
+const (
+	maxGuests = 10 // connected at the same time
+	maxAsking = 3  // requests on the screen at the same time
+)
+
+// guest is the session of a link, once it is asking or connected.
+func (a *app) guest(l *link) *session {
+	for _, s := range a.guests {
+		if s.link == l {
+			return s
+		}
+	}
+	return nil
+}
+
+// present tells whether this guest is still here and was let in.
+func (a *app) present(s *session) bool { return s.accepted && slices.Contains(a.guests, s) }
+
+func (a *app) connected() (in []*session) {
+	for _, s := range a.guests {
+		if s.accepted {
+			in = append(in, s)
+		}
+	}
+	return
+}
+
+// room tells whether this device may come in, or ask to, beside those already here.
+func (a *app) room(l *link, asking bool) bool {
+	in, ask := 0, 0
+	for _, s := range a.guests {
+		switch {
+		case s.peerID == l.peerID: // the same device again takes its old place
+		case s.accepted:
+			in++
+		default:
+			ask++
+		}
+	}
+	return in < maxGuests && (!asking || ask < maxAsking)
+}
+
+// arrive puts a session among the guests, in place of an earlier one of the same device.
+func (a *app) arrive(s *session) {
+	for _, old := range slices.Clone(a.guests) {
+		if old.link == s.link {
+			a.guests = slices.DeleteFunc(a.guests, func(x *session) bool { return x == old })
+			s.slot = old.slot
+		} else if old.peerID == s.peerID {
+			old.link.Close("ended")
+		}
+	}
+	if s.slot == 0 {
+		for s.slot = 1; slices.ContainsFunc(a.guests, func(x *session) bool { return x.slot == s.slot }); s.slot++ {
+		}
+	}
+	a.guests = append(a.guests, s)
+}
+
 func (a *app) onIncoming(l *link) {
 	// Callers that never get in don't stay connected
 	idle := time.AfterFunc(2*time.Minute, func() {
 		a.post(func() {
-			if a.incoming == nil || a.incoming.link != l {
+			if a.guest(l) == nil {
 				l.Close("idle")
 			}
 		})
@@ -332,18 +398,18 @@ func (a *app) onIncoming(l *link) {
 	l.onMessage = func(m message) {
 		if m.str("type") == "connect" {
 			// While the request is shown here, a password may still come and opens at once
-			asking := a.incoming != nil && a.incoming.link == l
-			if !checking && (!asking || !a.incoming.accepted && m.str("password") != "") {
+			shown := a.guest(l)
+			if !checking && (shown == nil || !shown.accepted && m.str("password") != "") {
 				a.onConnect(l, m, &checking)
 			}
-		} else if a.incoming != nil && a.incoming.link == l && a.incoming.accepted {
-			a.incoming.push("signal", m)
+		} else if s := a.guest(l); s != nil && s.accepted {
+			s.push("signal", m)
 		}
 	}
 	l.onClose = func(string) {
 		idle.Stop()
-		if a.incoming != nil && a.incoming.link == l {
-			a.endIncoming()
+		if s := a.guest(l); s != nil {
+			a.endGuest(s)
 		}
 	}
 }
@@ -367,8 +433,8 @@ func (p perms) within(mode string) perms {
 
 func (a *app) onConnect(l *link, m message, checking *bool) {
 	reply := func(st string) { l.Send(message{"type": "status", "status": st}) }
-	shown := a.incoming // the same request, waiting for an answer here
-	if shown != nil && shown.link != l {
+	shown := a.guest(l) // the same request, waiting for an answer here
+	if !a.room(l, shown == nil && m.str("password") == "" && m.str("token") == "") {
 		reply("busy")
 		return
 	}
@@ -397,10 +463,12 @@ func (a *app) onConnect(l *link, m message, checking *bool) {
 	}
 	pw := clip(m.str("password"), 200)
 	if pw == "" {
-		if shown == nil {
+		if shown != nil {
+			s.link.Send(message{"type": "status", "status": "waiting", "password": true})
+		} else if a.room(l, true) { // a token or a password that didn't count
 			a.ask(s)
 		} else {
-			s.link.Send(message{"type": "status", "status": "waiting", "password": true})
+			reply("busy")
 		}
 		return
 	}
@@ -418,22 +486,22 @@ func (a *app) onConnect(l *link, m message, checking *bool) {
 		ok := once || checkPassword(pw, stored)
 		a.post(func() {
 			*checking = false
+			shown := a.guest(l) // it may have been answered meanwhile
 			switch {
 			case !ok:
 				reply("badpass")
 			case l.isClosed():
-			case a.incoming != nil && (a.incoming.link != l || a.incoming.accepted):
-				if a.incoming.link != l {
-					reply("busy")
-				}
+			case shown != nil && shown.accepted:
+			case !a.room(l, false):
+				reply("busy")
 			default:
 				if once {
 					a.once = newOnce()
 				}
 				a.fails, a.lockUntil = 0, time.Time{}
-				if a.incoming != nil { // the question on the screen has its answer
-					s.win, s.timer = a.incoming.win, a.incoming.timer
-					a.incoming.accepted = true
+				if shown != nil { // the question on the screen has its answer
+					s.win, s.timer = shown.win, shown.timer
+					shown.accepted = true
 				}
 				a.accept(s)
 			}
@@ -443,15 +511,15 @@ func (a *app) onConnect(l *link, m message, checking *bool) {
 
 func (a *app) ask(s *session) {
 	s.kind = "ask"
-	a.incoming = s
+	a.arrive(s)
 	decline := func() {
-		if a.incoming == s && !s.accepted {
+		if !s.accepted && slices.Contains(a.guests, s) {
 			s.link.Send(message{"type": "status", "status": "denied"})
 			s.link.Close("denied")
 		}
 	}
 	s.timer = time.AfterFunc(askTimeout, func() { a.post(decline) })
-	a.open(s, windowOptions{File: "ask.html", Title: "طلب اتصال", Width: 440, Height: 560, Corner: true, OnTop: true, Fixed: true, OnClosed: decline})
+	a.open(s, windowOptions{File: "ask.html", Title: "طلب اتصال", Width: 440, Height: 560, Corner: s.slot, OnTop: true, Fixed: true, OnClosed: decline})
 	s.link.Send(message{"type": "status", "status": "waiting", "password": true}) // a password is taken meanwhile
 	a.refresh()
 }
@@ -461,36 +529,34 @@ func (a *app) accept(s *session) {
 		s.timer.Stop()
 	}
 	askWin := s.win
-	h := &session{kind: "host", link: s.link, peerID: s.peerID, name: s.name, version: s.version, mode: s.mode, perms: s.perms, accepted: true, byPerson: s.byPerson}
+	h := &session{kind: "host", link: s.link, peerID: s.peerID, name: s.name, version: s.version, mode: s.mode, perms: s.perms, accepted: true, byPerson: s.byPerson,
+		input: newInjector(a.input.backend), focused: time.Now()}
 	s.accepted = true
-	a.incoming = h
+	a.arrive(h)
 	if askWin != nil {
 		askWin.Close()
 	}
 	title := "الجهاز " + s.peerID + " متصل بك"
 	// Always visible while someone is connected; closing it ends the session.
-	a.open(h, windowOptions{File: "host.html", Title: title, Width: 370, Height: 600, Corner: true, OnTop: true, OnClosed: func() { h.link.Close("ended") }})
+	a.open(h, windowOptions{File: "host.html", Title: title, Width: 370, Height: 600, Corner: h.slot, OnTop: true, OnClosed: func() { h.link.Close("ended") }})
 	h.link.Send(message{"type": "status", "status": "accepted", "name": a.deviceName(), "perms": h.perms, "version": version, "macs": adapters()})
 	a.beginVisit(h, true)
 	if h.mode == "control" {
-		a.input.backend.area(screen{})
-		a.input.moves, a.input.clicks, a.input.keyed, a.input.ignored = 0, 0, 0, 0
 		go a.watchCursor(h)
 	}
 	a.refresh()
 }
 
-func (a *app) endIncoming() {
-	s := a.incoming
-	a.incoming = nil
+func (a *app) endGuest(s *session) {
+	a.guests = slices.DeleteFunc(a.guests, func(x *session) bool { return x == s })
 	if s.timer != nil {
 		s.timer.Stop()
 	}
 	if s.accepted {
 		a.setLock(s, false)
-		a.input.releaseAll()
+		s.input.releaseAll()
 		a.closeScreen(s)
-		clearDrawing()
+		a.wipe(s)
 		a.endVisit(s)
 	}
 	a.cleanup(s)
@@ -498,6 +564,14 @@ func (a *app) endIncoming() {
 		s.win.Close()
 	}
 	a.refresh()
+}
+
+// wipe takes this guest's drawing off the screen.
+func (a *app) wipe(s *session) {
+	if a.drawer == s {
+		a.drawer = nil
+		clearDrawing()
+	}
 }
 
 // ---------- this computer contacts another ----------
@@ -845,11 +919,15 @@ func init() {
 			return map[string]any{"peerId": s.peerID, "name": s.name, "mode": s.mode, "perms": s.perms, "seconds": int(askTimeout.Seconds()), "elevated": elevated()}, nil
 		}},
 		"ask:answer": {"ask", func(a *app, s *session, x args) (any, error) {
-			if a.incoming != s {
+			if s.accepted || !slices.Contains(a.guests, s) {
 				return nil, nil
 			}
 			var p *perms
 			x.get(0, &p)
+			if p != nil && !a.room(s.link, false) {
+				s.link.Send(message{"type": "status", "status": "busy"})
+				p = nil
+			}
 			if p == nil {
 				s.win.Close()
 				return nil, nil
@@ -919,7 +997,7 @@ func init() {
 		}},
 
 		"host:capture": {"host", func(a *app, s *session, x args) (any, error) {
-			if a.incoming != s || s.mode != "control" {
+			if !a.present(s) || s.mode != "control" {
 				return nil, errNotAllowed
 			}
 			// Capturing needs a user gesture; access was already granted at this computer
@@ -936,7 +1014,7 @@ func init() {
 			p.Commands = p.Commands && s.perms.Commands
 			s.perms = p.within(s.mode)
 			if !p.Control {
-				a.input.releaseAll()
+				s.input.releaseAll()
 			}
 			if s.locked && !s.perms.Lock {
 				a.setLock(s, false)
@@ -944,11 +1022,15 @@ func init() {
 			return s.perms, nil
 		}},
 		"host:input": {"host", func(a *app, s *session, x args) (any, error) {
-			if a.incoming == s && s.accepted && s.perms.Control {
+			if a.present(s) && s.perms.Control {
 				var e inputEvent
 				x.get(0, &e)
-				a.input.apply(e)
-				if a.input.ignored == 15 { // said once until it works again
+				if e.K == "b" || e.K == "k" {
+					s.focused = time.Now()
+				}
+				a.input.backend.area(s.shown) // each guest may be looking at another screen
+				s.input.apply(e)
+				if s.input.ignored == 15 { // said once until it works again
 					s.push("blocked", nil)
 				}
 			}
@@ -958,7 +1040,7 @@ func init() {
 		// Commands: run one at a time, hidden, with this program's rights
 		"host:command": {"host", func(a *app, s *session, x args) (any, error) {
 			t := x.str(0)
-			if a.incoming != s || !s.accepted || !s.perms.Commands || len(t) > 4000 {
+			if !a.present(s) || !s.perms.Commands || len(t) > 4000 {
 				return nil, errNotAllowed
 			}
 			if s.console == nil {
@@ -970,7 +1052,7 @@ func init() {
 		"host:lock": {"host", func(a *app, s *session, x args) (any, error) {
 			var on bool
 			x.get(0, &on)
-			if a.incoming != s || !s.accepted || on && !s.perms.Lock {
+			if !a.present(s) || on && !s.perms.Lock {
 				return s.locked, nil
 			}
 			a.setLock(s, on)
@@ -997,7 +1079,7 @@ func init() {
 		"host:screen": {"host", func(a *app, s *session, x args) (any, error) {
 			var n int
 			x.get(0, &n)
-			if a.incoming != s || !s.accepted {
+			if !a.present(s) {
 				return nil, errNotAllowed
 			}
 			return nil, a.showScreen(s, n)
@@ -1034,7 +1116,7 @@ func init() {
 			return nil, nil
 		}},
 		"host:draw": {"host", func(a *app, s *session, x args) (any, error) {
-			if a.incoming != s || !s.accepted || !s.perms.Control {
+			if !a.present(s) || !s.perms.Control {
 				return nil, nil
 			}
 			var e struct {
@@ -1045,28 +1127,31 @@ func init() {
 			}
 			x.get(0, &e)
 			if e.Clear {
+				a.drawer = nil
 				clearDrawing()
 			} else {
-				drawLine(s.shown, e.Begin, limit(e.X, 0, 1), limit(e.Y, 0, 1), e.Color&0xffffff)
+				begin := e.Begin || a.drawer != s
+				a.drawer = s
+				drawLine(s.shown, begin, limit(e.X, 0, 1), limit(e.Y, 0, 1), e.Color&0xffffff)
 			}
 			return nil, nil
 		}},
 		"host:restart": {"host", func(a *app, s *session, x args) (any, error) {
-			if a.incoming != s || !s.accepted || !s.perms.Restart {
+			if !a.present(s) || !s.perms.Restart {
 				return nil, errNotAllowed
 			}
 			log.Print("restart asked for by ", s.peerID)
 			return nil, restartComputer()
 		}},
 		"host:signout": {"host", func(a *app, s *session, x args) (any, error) {
-			if a.incoming != s || !s.accepted || !s.perms.Restart {
+			if !a.present(s) || !s.perms.Restart {
 				return nil, errNotAllowed
 			}
 			log.Print("signing out asked for by ", s.peerID)
 			return nil, signOut()
 		}},
 		"host:lockscreen": {"host", func(a *app, s *session, x args) (any, error) {
-			if a.incoming != s || !s.accepted || !s.perms.Control {
+			if !a.present(s) || !s.perms.Control {
 				return nil, errNotAllowed
 			}
 			return nil, lockScreen()
@@ -1123,13 +1208,13 @@ func init() {
 			return name, err
 		}},
 		"host:list": {"host", func(a *app, s *session, x args) (any, error) {
-			if a.incoming != s || !s.allowed(canBrowse) {
+			if !a.present(s) || !s.allowed(canBrowse) {
 				return nil, errNotAllowed
 			}
 			return listFolder(x.str(0))
 		}},
 		"host:give": {"host", func(a *app, s *session, x args) (any, error) {
-			if a.incoming != s || !s.allowed(canBrowse) {
+			if !a.present(s) || !s.allowed(canBrowse) {
 				return nil, errNotAllowed
 			}
 			return s.giveFile(x.str(0))
@@ -1172,7 +1257,7 @@ func init() {
 		}},
 		"switch:take": {"host", func(a *app, s *session, x args) (any, error) {
 			t := x.str(0)
-			if a.incoming != s || len(t) != 48 {
+			if !a.present(s) || len(t) != 48 {
 				return nil, nil
 			}
 			s.link.Close("switch")
@@ -1184,14 +1269,14 @@ func init() {
 
 // setLock locks this computer's own mouse and keyboard, or opens them again.
 func (a *app) setLock(s *session, on bool) {
-	if on == s.locked {
-		return
+	if on == s.locked || on && a.locker != nil {
+		return // one lock at a time; the guest is told that this one didn't close
 	}
 	if !on {
-		s.locked = false
+		s.locked, a.locker = false, nil
 		unlockInput(false)
-	} else {
-		s.locked = lockInput(func() { a.post(func() { s.locked = false; s.push("locked", false) }) })
+	} else if s.locked = lockInput(func() { a.post(func() { s.locked, a.locker = false, nil; s.push("locked", false) }) }); s.locked {
+		a.locker = s
 	}
 	log.Print("input here locked: ", s.locked)
 	s.push("locked", s.locked)
@@ -1205,10 +1290,10 @@ func (a *app) watchCursor(h *session) {
 		now := a.input.backend.cursor()
 		done := make(chan bool)
 		a.post(func() {
-			live := a.incoming == h
-			if got := [4]int{min(a.input.moves, 1), min(a.input.clicks, 3), min(a.input.keyed, 1), a.input.ignored / 15}; live && got != told {
+			live := a.present(h)
+			if got := [4]int{min(h.input.moves, 1), min(h.input.clicks, 3), min(h.input.keyed, 1), h.input.ignored / 15}; live && got != told {
 				told = got
-				h.push("arrived", map[string]any{"moves": a.input.moves, "clicks": a.input.clicks, "keys": a.input.keyed, "ignored": a.input.ignored, "refused": a.input.backend.refused(), "admin": elevated()})
+				h.push("arrived", map[string]any{"moves": h.input.moves, "clicks": h.input.clicks, "keys": h.input.keyed, "ignored": h.input.ignored, "refused": a.input.backend.refused(), "admin": elevated()})
 			}
 			if live && now != last {
 				h.push("cursor", now)
@@ -1226,8 +1311,10 @@ func (a *app) filesDir() string { return filepath.Join(a.downloads, "BSM Desk") 
 
 // clipSessions are the sessions that share copied text now.
 func (a *app) clipSessions() (on []*session) {
-	if s := a.incoming; s != nil && s.clipOn && s.allowed(canClip) {
-		on = append(on, s)
+	for _, s := range a.guests {
+		if s.clipOn && s.allowed(canClip) {
+			on = append(on, s)
+		}
 	}
 	for s := range a.views {
 		if s.clipOn && s.accepted {

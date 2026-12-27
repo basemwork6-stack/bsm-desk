@@ -160,7 +160,8 @@ func drive(role, out string) {
 				log.Print("front window ", foreground(), ", online ", a.online)
 			}
 			if role == "b" {
-				if s := a.incoming; s != nil && s.win != nil {
+				if len(a.guests) > 0 && a.guests[0].win != nil {
+					s := a.guests[0]
 					if s.kind == "ask" && !s.accepted {
 						s.win.Eval(`document.getElementById('yes')?.click()`)
 					} else {

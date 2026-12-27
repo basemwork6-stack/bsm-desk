@@ -32,7 +32,7 @@ func (a *app) resume(s string) {
 // askElevation has Windows ask at this computer whether the program may run as
 // administrator. Only the person here can answer that.
 func (a *app) askElevation(s *session) (any, error) {
-	if a.incoming != s || !s.accepted || !s.perms.Control || s.elevate || elevated() {
+	if !a.present(s) || !s.perms.Control || s.elevate || elevated() {
 		return nil, errNotAllowed
 	}
 	s.elevate = true

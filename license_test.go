@@ -26,7 +26,14 @@ func TestLicense(t *testing.T) {
 			t.Fatalf("accepted %q", bad)
 		}
 	}
-	a := &app{set: &settings{License: code}, id: "012345678", views: map[*session]bool{}}
+	was := licensing
+	defer func() { licensing = was }()
+	a := &app{set: &settings{License: ""}, id: "012345678", views: map[*session]bool{}}
+	if licensing = "off"; a.maxSessions() != 0 {
+		t.Fatal("limited while licences are off")
+	}
+	licensing = "on"
+	a = &app{set: &settings{License: code}, id: "012345678", views: map[*session]bool{}}
 	if a.maxSessions() != 5 {
 		t.Fatal(a.maxSessions())
 	}

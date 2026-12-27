@@ -39,7 +39,7 @@ async function machine(name, display, owner, phone) {
   procs.push(spawn('openbox', [], { env, stdio: 'ignore' }));
   const dir = path.join(root, `${name}-data`);
   fs.mkdirSync(dir);
-  fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ name, server: SERVER, perms: { control: true, clipboard: true, files: true } }));
+  fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ name, server: SERVER, perms: { control: true, clipboard: true, files: true, lock: !!process.env.LOCK } }));
   if (owner) { fs.mkdirSync(path.join(root, name), { recursive: true }); fs.copyFileSync(process.env.OWNER_KEY, path.join(root, name, 'BSM-Desk-license.key')); }
   const browser = await chromium.launch({
     headless: false, env, executablePath: process.env.CHROME,
@@ -101,14 +101,98 @@ async function machine(name, display, owner, phone) {
     if (file === 'view.html') { const f = (await views())[0]; return f && wrap(f); }
     for (const x of pages.values()) { const p = await x; if (p.file === file && !p.isClosed()) return p; }
   });
+  const all = async (file) => (await Promise.all(pages.values())).filter((p) => p.file === file && !p.isClosed());
   const main = await page('main.html');
   await main.waitForFunction(() => /\d/.test(document.getElementById('myid').textContent));
   if (SERVER) await main.waitForFunction(() => document.getElementById('status').textContent === 'متصل بالإنترنت');
-  return { tell, views: async () => (await views()).map(wrap), browser, replace, get child() { return child; }, name, shape, stuck, display, env, dir, main, page, id: (await main.textContent('#myid')).replace(/\s/g, ''), inbox: path.join(root, name, 'BSM Desk'), count: async () => pages.size + (await views()).length };
+  return { tell, all, views: async () => (await views()).map(wrap), browser, replace, get child() { return child; }, name, shape, stuck, display, env, dir, main, page, id: (await main.textContent('#myid')).replace(/\s/g, ''), inbox: path.join(root, name, 'BSM Desk'), count: async () => pages.size + (await views()).length };
 }
 const prefs = async (m) => { await m.main.click('#mainmenu'); await m.main.click('[data-tab=prefs]'); };
 const choose = async (v, menu, item) => { await v.click(menu); await v.click(item); };
 const sh = (m, cmd, ...a) => execFileSync(cmd, a, { env: m.env, input: m.input }).toString();
+
+// Two devices in one at the same time, and one device in two, without a licence
+async function several() {
+  const [A, B, C] = await Promise.all([machine('A', `:${D}`), machine('B', `:${D + 1}`), machine('C', `:${D + 2}`)]);
+  const open = async (from, to) => {
+    if (await from.main.isVisible('#hometab')) await from.main.click('#hometab');
+    await from.main.fill('#peer', to.id);
+    await from.main.click('#go');
+    return until('its window', async () => { for (const p of await from.views()) if (await p.evaluate((id) => info?.peerId === id, to.id).catch(() => false)) return p; });
+  };
+  const live = (v) => v.waitForFunction(() => document.getElementById('over').hidden && document.getElementById('video').videoWidth > 0 && peer.pc.connectionState === 'connected');
+  const at = async (x, y) => until(`mouse at ${x}`, () => { const m = sh(A, 'xdotool', 'getmouselocation').match(/x:(\d+) y:(\d+)/); return Math.abs(m[1] - x) < 4 && Math.abs(m[2] - y) < 4; }, 5000);
+  const hostOf = (m) => until(`${m.name} connected`, async () => { for (const p of await A.all('host.html')) if (await p.evaluate((id) => info?.peerId === id, m.id).catch(() => false)) return p; });
+
+  const [vb, vc] = [await open(B, A), await open(C, A)];
+  const asks = await until('both requests', async () => { const l = await A.all('ask.html'); return l.length === 2 && l; });
+  for (const q of asks) await q.click('#yes:enabled');
+  await live(vb);
+  await live(vc);
+  const [hb, hc] = [await hostOf(B), await hostOf(C)];
+  step('two devices are let into one');
+
+  await vb.evaluate(() => peer.send({ k: 'm', x: 0.25, y: 0.5 }));
+  await at(320, 400);
+  await vc.evaluate(() => peer.send({ k: 'm', x: 0.75, y: 0.25 }));
+  await at(960, 200);
+  await vb.evaluate(() => peer.send({ k: 'screen', n: 2 }));
+  await vb.waitForFunction(() => screens.n === 2);
+  await vb.evaluate(() => peer.send({ k: 'm', x: 0, y: 0.5 }));
+  await at(640, 400);
+  await vc.evaluate(() => peer.send({ k: 'm', x: 0.1, y: 0.5 }));
+  await at(128, 400);
+  await vb.evaluate(() => peer.send({ k: 'm', x: 0.5, y: 0.5 }));
+  await at(960, 400);
+  step('each points at the screen it is looking at');
+
+  await vb.click('#panel');
+  await vb.fill('#text', 'من الجهاز B'); await vb.press('#text', 'Enter');
+  await hb.waitForFunction(() => document.getElementById('log').textContent.includes('من الجهاز B'));
+  assert.equal(await hc.evaluate(() => document.getElementById('log').textContent.includes('من الجهاز B')), false);
+  await Promise.all([[vb, 'b'], [vc, 'c']].map(([v, n]) => v.setInputFiles('#files', { name: `${n}.bin`, mimeType: 'text/plain', buffer: Buffer.alloc(2e6, n) })));
+  await until('files of both', () => ['b', 'c'].every((n) => { try { return fs.readFileSync(path.join(A.inbox, `${n}.bin`)).equals(Buffer.alloc(2e6, n)); } catch { return false; } }));
+  const lock = `${A.shape}.lock`;
+  await vb.evaluate(() => peer.send({ k: 'lock', on: true }));
+  await until('locked', () => fs.existsSync(lock));
+  await vc.evaluate(() => peer.send({ k: 'lock', on: true }));
+  await sleep(500);
+  assert.equal(await hc.evaluate(() => locked), false);
+  assert.equal(await hb.evaluate(() => locked), true);
+  sh({ env: A.env, input: 'نص للجميع' }, 'sh', '-c', 'xclip -selection clipboard >/dev/null 2>&1');
+  for (const m of [B, C]) await until(`copied to ${m.name}`, () => { try { return sh(m, 'xclip', '-selection', 'clipboard', '-o') === 'نص للجميع'; } catch { return false; } });
+  step('messages, files and the lock stay apart, copied text reaches both');
+
+  await vb.click('#end');
+  await until('lock opened', () => !fs.existsSync(lock));
+  await until('one left', async () => (await A.all('host.html')).length === 1);
+  await vc.evaluate(() => peer.send({ k: 'm', x: 0.25, y: 0.25 }));
+  await at(320, 200);
+  await live(vc);
+  step('one leaves and the other goes on');
+  await vc.click('#end');
+  await until('nobody left', async () => await A.count() === 1);
+
+  const out = [];
+  for (const m of [B, C]) {
+    const v = await open(A, m);
+    await (await m.page('ask.html')).click('#yes:enabled');
+    await live(v);
+    out.push(v);
+  }
+  for (const v of out) await live(v);
+  await A.main.screenshot({ path: `${shots}/many.png` });
+  // and in at the same time as out
+  const back = await open(C, A);
+  await (await A.page('ask.html')).click('#yes:enabled');
+  await live(back);
+  for (const v of out) await live(v);
+  await prefs(A);
+  assert.equal(await A.main.isVisible('#licform'), false);
+  assert.equal(await A.main.isVisible('#issuecard'), false);
+  step('one device opens two without a licence, and is opened meanwhile');
+  console.log('ALL PASSED');
+}
 
 // Getting in by password or by the other side's yes, whichever comes first; and its files
 async function entry() {
@@ -1045,6 +1129,7 @@ async function phone() {
 }
 
 (async () => {
+  if (PART === '9') { await several(); return; }
   if (PART === '8') { await entry(); return; }
   if (PART === '6') { await actions(); return; }
   if (PART === '7') { await phone(); return; }

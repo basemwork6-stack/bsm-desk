@@ -114,7 +114,7 @@ func (a *app) serveTunnel(rw http.ResponseWriter, r *http.Request, s *session) {
 			delete(s.tun.calls, key)
 			may = c != nil
 		} else {
-			may = s.kind == "host" && a.incoming == s && s.accepted && s.perms.Tunnel && len(s.tun.live) < maxCalls
+			may = s.kind == "host" && a.present(s) && s.perms.Tunnel && len(s.tun.live) < maxCalls
 		}
 	})
 	if !may {

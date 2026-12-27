@@ -111,8 +111,11 @@ func finishedPDF(path string) int64 {
 
 func (a *app) sendPrint(path string) {
 	var to *session
-	if a.incoming != nil && a.incoming.allowed(canFiles) {
-		to = a.incoming
+	for _, s := range a.guests {
+		// Of several guests, the one who clicked or typed here last
+		if s.allowed(canFiles) && (to == nil || s.focused.After(to.focused)) {
+			to = s
+		}
 	}
 	for s := range a.views {
 		// With several devices open, the one last looked at

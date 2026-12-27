@@ -247,6 +247,8 @@ $('copyonce').addEventListener('click', async () => {
 const sessionsText = (n) => n === 0 ? 'بلا حد' : n === 1 ? 'جلسة واحدة' : n === 2 ? 'جلستان' : n <= 10 ? `${n} جلسات` : `${n} جلسة`;
 
 function renderLicense(l) {
+  $('licform').hidden = $('issuecard').hidden = true;
+  if (l.off) return;
   $('licstate').textContent = l.max === 0 ? 'هذه نسخة بلا حد لعدد الجلسات.' : `المسموح في الوقت نفسه: ${sessionsText(l.max)}.`;
   $('licform').hidden = l.owner;
   $('issuecard').hidden = !l.owner;
