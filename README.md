@@ -53,7 +53,7 @@
 Go is the only requirement: `./build.sh` writes `dist/BSM-Desk.exe`. Set `SERVER=wss://.../` to use another numbers server.
 A folder named `BSM-Desk-data` beside the exe keeps that copy's settings and number separate.
 Numbers server: `cd worker && npx wrangler deploy`.
-Tests: `go test .`, and `test/e2e.js` runs copies on virtual Linux screens (PART=1 to 9; part 9 needs LOCK=1; part 3 needs a build with licences on and a test key: `-ldflags "-X main.licensing=on -X main.licensePub=..."` and OWNER_KEY).
+Tests: `go test .`, and `test/e2e.js` runs copies on virtual Linux screens (PART=1 to 10; part 9 needs LOCK=1; part 3 needs a build with licences on and a test key: `-ldflags "-X main.licensing=on -X main.licensePub=..."` and OWNER_KEY).
 
 ## نسخة أندرويد
 - التطبيق يتحكم بأجهزة ويندوز من الجوال، ويرسل الملفات ويستقبلها ويتصل بالصوت والفيديو. لا يمكن رؤية شاشة الجوال أو التحكم به.

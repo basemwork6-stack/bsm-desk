@@ -807,6 +807,77 @@ async function licences() {
 }
 
 // The Android app's pages: a phone (A) controls a computer (B) with fingers
+// Several computers open on one phone
+async function phoneTabs() {
+  const [A, B, C] = await Promise.all([machine('A', `:${D}`, false, true), machine('DESKTOP-2GPUP27', `:${D + 1}`), machine('LAPTOP-OFFICE-1', `:${D + 2}`)]);
+  const open = async (to) => {
+    await A.main.click('#hometab');
+    await A.main.fill('#peer', to.id);
+    await A.main.click('#go');
+    const v = await until('its page', async () => { for (const p of await A.views()) if (await p.evaluate((id) => info?.peerId === id, to.id).catch(() => false)) return p; });
+    await (await to.page('ask.html')).click('#yes:enabled');
+    await v.waitForFunction(() => document.getElementById('over').hidden && document.getElementById('video').videoWidth > 0 && peer.pc.connectionState === 'connected');
+    return v;
+  };
+  const mouse = (m) => { const x = sh(m, 'xdotool', 'getmouselocation').match(/x:(\d+) y:(\d+)/); return [+x[1], +x[2]]; };
+  const at = (m, x, y) => until(`${m.name} pointer at ${x},${y}`, () => { const p = mouse(m); return Math.abs(p[0] - x) < 9 && Math.abs(p[1] - y) < 9; }, 5000);
+  const tap = async (v, fx, fy) => {
+    const f = await A.main.locator('iframe.on').boundingBox();
+    const [x, y] = await v.evaluate(([px, py]) => { const r = video.getBoundingClientRect(); const k = Math.min(r.width / video.videoWidth, r.height / video.videoHeight); const [w, h] = [video.videoWidth * k, video.videoHeight * k]; return [r.x + (r.width - w) / 2 + w * px, r.y + (r.height - h) / 2 + h * py]; }, [fx, fy]);
+    const p = [{ x: f.x + x, y: f.y + y, id: 0 }];
+    await A.main.cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: p });
+    await sleep(40);
+    await A.main.cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  };
+  const vb = await open(B);
+  const vc = await open(C);
+  assert.equal(await A.main.locator('.wins .win:not(.page)').count(), 2);
+  for (const v of [vb, vc]) await v.evaluate(() => { document.querySelector('.tips').hidden = true; });
+  await sleep(300);
+  await A.main.screenshot({ path: `${shots}/p-two.png` });
+  const seen = await A.main.evaluate(() => { const w = document.getElementById('wins').getBoundingClientRect(); return [...document.querySelectorAll('#hometab,.win:not(.page),#newtab')].every((x) => { const r = x.getBoundingClientRect(); return r.left >= w.left - 1 && r.right <= w.right + 1; }); });
+  assert.ok(seen, 'both devices, home and a new connection are in reach');
+  step('two computers open on the phone');
+
+  await tap(vc, 0.7, 0.3);
+  await at(C, 896, 240);
+  const still = mouse(B);
+  await A.main.click('.win:not(.page) >> nth=0 >> [role=tab]');
+  await tap(vb, 0.25, 0.6);
+  await at(B, 320, 480);
+  assert.notDeepEqual(mouse(B), still);
+  await at(C, 896, 240);
+  await vb.click('.dock [title="أزرار الماوس"]');
+  await A.main.click('.win:not(.page) >> nth=1 >> [role=tab]');
+  assert.equal(await vc.isVisible('.mice'), false);
+  await tap(vc, 0.5, 0.5);
+  await at(C, 640, 400);
+  await at(B, 320, 480);
+  step('each tab controls its own computer');
+
+  await A.main.evaluate(() => phoneBack());
+  await sleep(300);
+  await A.main.screenshot({ path: `${shots}/p-two-home.png` });
+  assert.ok(await A.main.evaluate(() => { const p = document.getElementById('peer'); const was = p.value; p.value = '888 888 888'; const fits = p.scrollWidth <= p.clientWidth; p.value = was; return fits; }), 'the whole number is seen');
+  assert.equal(await A.main.isVisible('#peer'), true);
+  assert.equal(await A.main.isVisible('#mainmenu'), true);
+  await A.main.click('.win:not(.page) >> nth=1 >> [role=tab]');
+  await vc.click('#end');
+  await until('one left', async () => (await A.views()).length === 1);
+  await A.main.waitForFunction(() => current !== null);
+  await vb.click('.dock [title="أزرار الماوس"]'); // back to touching the place itself
+  await tap(vb, 0.5, 0.5);
+  await at(B, 640, 400);
+  assert.equal(await vb.evaluate(() => peer.pc.connectionState), 'connected');
+  await A.main.setViewportSize({ width: 720, height: 360 });
+  await sleep(400);
+  await A.main.screenshot({ path: `${shots}/p-two-wide.png` });
+  await vb.click('#end');
+  await until('all ended', async () => (await A.views()).length === 0);
+  step('ending one leaves the other');
+  console.log('ALL PASSED');
+}
+
 async function phone() {
   const [A, B] = await Promise.all([machine('A', `:${D}`, false, true), machine('B', `:${D + 1}`)]);
   await A.main.screenshot({ path: `${shots}/p-main.png` });
@@ -1129,6 +1200,7 @@ async function phone() {
 }
 
 (async () => {
+  if (PART === '10') { await phoneTabs(); return; }
   if (PART === '9') { await several(); return; }
   if (PART === '8') { await entry(); return; }
   if (PART === '6') { await actions(); return; }
