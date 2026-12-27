@@ -209,6 +209,25 @@ async function entry() {
   await A.main.screenshot({ path: `${shots}/e-got.png` });
   step('looking through folders and taking files');
 
+  // the printer panel as Windows shows it
+  await v.click('#send');
+  await v.click('#deskprinter');
+  await A.main.waitForSelector('#home:visible');
+  const seen = (system, busy, problem) => A.main.evaluate(([system, busy, problem]) => {
+    const real = render; render = (s) => real({ ...s, system });
+    render(st); adding = busy; document.getElementById('printerr').textContent = problem; renderPrinter();
+    const b = document.getElementById('addprinter');
+    render = real;
+    return [b.offsetParent !== null, b.disabled, b.textContent];
+  }, [system, busy, problem]);
+  assert.deepEqual(await seen({ windows: true, installed: true, printer: false }, false, 'تعذّر تثبيت الطابعة: مثال'), [true, false, 'تثبيت الطابعة']);
+  await A.main.screenshot({ path: `${shots}/e-printer.png` });
+  assert.deepEqual(await seen({ windows: true, installed: true, printer: false }, true, ''), [true, true, 'جارٍ التثبيت…']);
+  assert.deepEqual(await seen({ windows: true, installed: true, printer: true }, false, ''), [true, false, 'إعادة التثبيت']);
+  await A.main.click('.win:not(#pagewin) [role=tab]');
+  step('the printer can always be found');
+
+
   const mine = path.join(root, 'ملف للإرسال.bin');
   const data = crypto.randomBytes(3_000_000);
   fs.writeFileSync(mine, data);

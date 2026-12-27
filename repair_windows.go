@@ -151,27 +151,8 @@ func installWeb() error {
 	if webRegistered(registry.LOCAL_MACHINE) == "" || elevated() {
 		return setupResult(exec.Command(self, "-setup-webview").Run())
 	}
-	type info struct { // SHELLEXECUTEINFOW
-		size, mask            uint32
-		hwnd                  uintptr
-		verb, file, args, dir *uint16
-		show                  int32
-		inst, list            uintptr
-		class                 *uint16
-		key                   uintptr
-		hot                   uint32
-		icon, process         uintptr
-	}
-	x := info{mask: 0x40, verb: u16("runas"), file: u16(self), args: u16("-setup-webview")}
-	x.size = uint32(unsafe.Sizeof(x))
-	if r, _, err := windows.NewLazySystemDLL("shell32.dll").NewProc("ShellExecuteExW").Call(uintptr(unsafe.Pointer(&x))); r == 0 {
-		return err
-	}
-	h := windows.Handle(x.process)
-	defer windows.CloseHandle(h)
-	windows.WaitForSingleObject(h, windows.INFINITE)
-	var code uint32
-	if err := windows.GetExitCodeProcess(h, &code); err != nil {
+	code, err := runAdmin("-setup-webview")
+	if err != nil {
 		return err
 	}
 	if code != 0 {

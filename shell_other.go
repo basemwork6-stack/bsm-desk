@@ -105,7 +105,7 @@ func runElevated(string) error        { return nil }
 func printerSetup(string)             {}
 func uninstall(string)                {}
 func trayTitle(string) string         { return "" }
-func askPrinter(string) error         { return nil }
+func askPrinter(string) string        { return "" }
 func systemState() map[string]any     { return map[string]any{"phone": phone} }
 func setAutostart(bool) error         { return nil }
 func lockInput(func()) bool {

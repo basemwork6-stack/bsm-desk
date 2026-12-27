@@ -486,6 +486,8 @@ window.addEventListener('pointerdown', (e) => { if (!e.target.closest('.menu')) 
 window.addEventListener('blur', () => menu(''));
 $('sendfiles').addEventListener('click', () => $('pick').click());
 $('sendprint').addEventListener('click', () => $('print').click());
+if (desk.phone) $('deskprinter').remove();
+else $('deskprinter').addEventListener('click', () => desk.call('session:printer'));
 $('gotfiles').addEventListener('click', () => desk.call('file:folder'));
 $('star').addEventListener('click', async () => starred(await desk.call('session:star')));
 function starred(on) { $('star').setAttribute('aria-pressed', on); $('star').title = on ? 'إزالة من دفتر العناوين' : 'إضافة إلى دفتر العناوين'; }

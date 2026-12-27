@@ -1,8 +1,6 @@
 package main
 
 import (
-	"encoding/base64"
-	"encoding/binary"
 	"errors"
 	"flag"
 	"fmt"
@@ -15,7 +13,6 @@ import (
 	"strings"
 	"syscall"
 	"time"
-	"unicode/utf16"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -24,7 +21,6 @@ import (
 
 const (
 	uninstallKey = `Software\Microsoft\Windows\CurrentVersion\Uninstall\BSMDesk`
-	printerName  = "BSM Desk"
 )
 
 func elevated() bool { return windows.GetCurrentProcessToken().IsElevated() }
@@ -275,47 +271,36 @@ func runElevated(args string) error {
 	return windows.ShellExecute(0, u16("runas"), u16(self), u16(args), nil, 1)
 }
 
-// ---------- the "BSM Desk" printer ----------
-
-func hasPrinter() bool {
-	k, err := registry.OpenKey(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Control\Print\Printers\`+printerName, registry.QUERY_VALUE)
+// runAdmin does the same, waits for that copy to end and returns its exit code.
+func runAdmin(args string) (code uint32, err error) {
+	self, err := os.Executable()
 	if err != nil {
-		return false
+		return 0, err
 	}
-	k.Close()
-	return true
-}
-
-// The printer is Windows' own PDF printer writing into one file, which the
-// program then sends to the other computer. Nothing foreign is installed.
-func addPrinter(file string) error {
-	q := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
-	script := `$ErrorActionPreference='Stop'
-$port=` + q(file) + `; $name=` + q(printerName) + `; $driver='Microsoft Print To PDF'
-if (-not (Get-PrinterDriver -Name $driver -ErrorAction SilentlyContinue)) { Add-PrinterDriver -Name $driver }
-if (-not (Get-PrinterPort -Name $port -ErrorAction SilentlyContinue)) { Add-PrinterPort -Name $port }
-if (Get-Printer -Name $name -ErrorAction SilentlyContinue) { Set-Printer -Name $name -DriverName $driver -PortName $port } else { Add-Printer -Name $name -DriverName $driver -PortName $port }`
-	raw := []byte{}
-	for _, c := range utf16.Encode([]rune(script)) {
-		raw = binary.LittleEndian.AppendUint16(raw, c)
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	windows.CoInitializeEx(0, windows.COINIT_APARTMENTTHREADED) // may already be done
+	type info struct {                                          // SHELLEXECUTEINFOW
+		size, mask            uint32
+		hwnd                  uintptr
+		verb, file, args, dir *uint16
+		show                  int32
+		inst, list            uintptr
+		class                 *uint16
+		key                   uintptr
+		hot                   uint32
+		icon, process         uintptr
 	}
-	system, err := windows.GetSystemDirectory()
-	if err != nil {
-		return err
+	// With a window named, Windows asks in front of it. Without one the
+	// question can stay behind as a blinking button in the taskbar.
+	x := info{mask: 0x40, hwnd: uintptr(windows.GetForegroundWindow()), verb: u16("runas"), file: u16(self), args: u16(args), show: 1}
+	x.size = uint32(unsafe.Sizeof(x))
+	if r, _, err := windows.NewLazySystemDLL("shell32.dll").NewProc("ShellExecuteExW").Call(uintptr(unsafe.Pointer(&x))); r == 0 {
+		return 0, err
 	}
-	cmd := exec.Command(filepath.Join(system, `WindowsPowerShell\v1.0\powershell.exe`), "-NoProfile", "-NonInteractive", "-EncodedCommand", base64.StdEncoding.EncodeToString(raw))
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("%w: %s", err, clip(string(out), 600))
-	}
-	return nil
-}
-
-func printerSetup(file string) {
-	text, kind := "أُضيفت طابعة «BSM Desk».\n\nأثناء الاتصال، اختر هذه الطابعة في أي برنامج لتنتقل الورقة إلى الجهاز الآخر وتُطبع هناك.", uintptr(0x40)
-	if err := addPrinter(file); err != nil {
-		text, kind = "تعذّرت إضافة الطابعة.\n\n"+err.Error(), 0x10
-	}
-	os.WriteFile(filepath.Join(filepath.Dir(file), "setup.txt"), []byte(time.Now().Format(time.DateTime)+" "+text), 0o600)
-	pMessageBox.Call(0, uintptr(unsafe.Pointer(u16(text))), uintptr(unsafe.Pointer(u16("BSM Desk"))), kind)
+	h := windows.Handle(x.process)
+	defer windows.CloseHandle(h)
+	windows.WaitForSingleObject(h, windows.INFINITE)
+	err = windows.GetExitCodeProcess(h, &code)
+	return code, err
 }

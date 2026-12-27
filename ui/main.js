@@ -268,6 +268,31 @@ function renderLicense(l) {
   }));
 }
 
+// ---- the "BSM Desk" printer ----
+let adding = false;
+function renderPrinter() {
+  const there = !!st.system.printer;
+  $('printtext').textContent = adding ? 'وافق على نافذة ويندوز ثم انتظر. قد يستغرق التثبيت دقيقة أو أكثر.'
+    : there ? 'مثبتة. اخترها من قائمة الطابعات في أي برنامج أثناء الاتصال، فتُطبع الورقة عند الجهاز الآخر.'
+      : 'ثبّتها لتظهر في قائمة الطابعات. ما تطبعه عليها أثناء الاتصال يُطبع عند الجهاز الآخر. سيطلب ويندوز موافقتك.';
+  $('printerstate').textContent = adding ? 'جارٍ التثبيت…' : there ? 'الطابعة مثبتة' : '';
+  for (const id of ['printer', 'addprinter']) {
+    $(id).textContent = adding ? 'جارٍ التثبيت…' : there ? 'إعادة التثبيت' : 'تثبيت الطابعة';
+    $(id).disabled = adding;
+  }
+}
+desk.on('printer', ({ busy, problem }) => {
+  adding = busy;
+  $('printerr').textContent = $('printererr').textContent = problem;
+  renderPrinter();
+});
+desk.on('printer-show', () => {
+  showWin(null);
+  tab('home');
+  $('printbox').scrollIntoView({ block: 'center' });
+  $('addprinter').focus();
+});
+
 function render(s) {
   const first = !st;
   st = s;
@@ -281,9 +306,9 @@ function render(s) {
   if (!editing) $('recents').replaceChildren(...s.recents.map(tile));
   $('myname').textContent = s.name;
   $('installbox').hidden = !s.system.windows || s.system.installed;
-  $('printbox').hidden = !s.system.windows || s.system.printer;
+  $('printbox').hidden = !s.system.windows;
   $('syscard').hidden = !s.system.windows;
-  $('printerstate').textContent = s.system.printer ? 'الطابعة مضافة' : '';
+  renderPrinter();
   $('adminstate').textContent = s.system.admin ? 'يعمل الآن كمسؤول' : '';
   $('admin').disabled = !!s.system.admin;
   const view = ['grid', 'list', 'strip'].includes(s.view) ? s.view : 'grid';

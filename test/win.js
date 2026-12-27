@@ -47,13 +47,18 @@ async function machine(name, port) {
   const A = await machine('A', 9301);
   const B = await machine('B', 9302);
   step('both copies run');
+  // The runner is an administrator, so Windows asks nothing
+  await A.main.click('#addprinter');
+  await A.main.waitForFunction(() => /مثبتة/.test(document.getElementById('printerstate').textContent) || document.getElementById('printerr').textContent, null, { timeout: 180000 });
+  assert.equal(await A.main.textContent('#printerr'), '');
+  ps("'اختبار' | Out-Printer -Name 'BSM Desk'");
+  await until('printed document kept', () => fs.existsSync(path.join(os.homedir(), 'Downloads', 'BSM Desk')) && fs.readdirSync(path.join(os.homedir(), 'Downloads', 'BSM Desk')).some((f) => f.endsWith('.pdf')), 60000);
+  step('the printer is installed and prints');
   const call = async (mode) => {
     await A.main.fill('#peer', B.id);
     await A.main.click(`#dial [data-mode=${mode}]`);
     await A.main.click('#go');
     const v = await A.page('view.html');
-    await v.waitForSelector('#go:visible');
-    await v.click('#go');
     const q = await B.page('ask.html');
     await q.waitForSelector('#yes:enabled');
     await q.click('#yes');

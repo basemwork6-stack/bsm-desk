@@ -773,8 +773,6 @@ func systemState() map[string]any {
 	return map[string]any{"windows": true, "installed": isInstalled(), "admin": elevated(), "printer": hasPrinter()}
 }
 
-func askPrinter(file string) error { return runElevated(`-add-printer "` + file + `"`) }
-
 func openMail(to string) error {
 	return windows.ShellExecute(0, u16("open"), u16("mailto:"+to), nil, nil, 1)
 }

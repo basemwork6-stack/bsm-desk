@@ -250,7 +250,7 @@ func runElevated(string) error                     { return errPhone }
 func printerSetup(string)                          {}
 func uninstall(string)                             {}
 func trayTitle(string) string                      { return "" }
-func askPrinter(string) error                      { return errPhone }
+func askPrinter(string) string                     { return "" }
 func setAutostart(bool) error                      { return errPhone }
 func lockInput(func()) bool                        { return false }
 func unlockInput(bool)                             {}

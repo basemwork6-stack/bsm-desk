@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	version    = "2.10.0"
+	version    = "2.10.1"
 	askTimeout = 60 * time.Second
 	maxClip    = 60000
 
@@ -120,7 +120,8 @@ type app struct {
 	web       *webServer
 	downloads string
 	quitting  bool
-	printing  int // open print windows
+	printing  int  // open print windows
+	adding    bool // the printer is being installed
 	clips     *clipKeeper
 	tokens    sync.Map // window token -> *session
 }
@@ -767,7 +768,13 @@ func init() {
 		}},
 		"main:admin": {"main", func(a *app, s *session, x args) (any, error) { go runElevated("-replace"); return nil, nil }},
 		"main:printer": {"main", func(a *app, s *session, x args) (any, error) {
-			go askPrinter(printJob(filepath.Dir(a.set.file)))
+			a.installPrinter()
+			return nil, nil
+		}},
+		"session:printer": {"view", func(a *app, s *session, x args) (any, error) {
+			if a.main != nil {
+				a.main.push("printer-show", nil)
+			}
 			return nil, nil
 		}},
 		"main:forget": {"main", func(a *app, s *session, x args) (any, error) {

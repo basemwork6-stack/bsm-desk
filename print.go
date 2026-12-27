@@ -46,6 +46,29 @@ func serveDoc(rw http.ResponseWriter, r *http.Request, path string) {
 	http.ServeContent(rw, r, "", time.Time{}, f)
 }
 
+// installPrinter adds the "BSM Desk" printer and shows on the first screen how it went.
+func (a *app) installPrinter() {
+	if a.adding {
+		return
+	}
+	a.adding = true
+	a.tellPrinter("")
+	go func() {
+		problem := askPrinter(printJob(filepath.Dir(a.set.file)))
+		a.post(func() {
+			a.adding = false
+			a.refresh()
+			a.tellPrinter(problem)
+		})
+	}()
+}
+
+func (a *app) tellPrinter(problem string) {
+	if a.main != nil {
+		a.main.push("printer", map[string]any{"busy": a.adding, "problem": problem})
+	}
+}
+
 // watchPrinter sends what is printed on the "BSM Desk" printer to the connected computer.
 func (a *app) watchPrinter() {
 	job := printJob(filepath.Dir(a.set.file))

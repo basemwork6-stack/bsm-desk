@@ -57,7 +57,7 @@
       <label class="check" id="voicerow" hidden><input type="checkbox" id="voiceonly"><span>صوت فقط من دون كاميرا</span></label></form>
   </div>
   <div class="panel inbox" id="installbox" hidden><svg><use href="#i-screen"/></svg><div class="grow"><strong>تثبيت البرنامج على هذا الجهاز</strong><p class="mute" id="installtext">يضع أيقونة على سطح المكتب وقائمة ابدأ، ويشغّل البرنامج مع بدء ويندوز. لا يحتاج إلى صلاحيات المدير.</p></div><button class="primary" id="install">تثبيت</button></div>
-  <div class="panel inbox" id="printbox" hidden><svg><use href="#i-file"/></svg><div class="grow"><strong>طابعة «BSM Desk»</strong><p class="mute">أضفها لتظهر في قائمة الطابعات. ما تطبعه عليها أثناء الاتصال يُطبع عند الجهاز الآخر. سيطلب ويندوز موافقتك.</p></div><button id="addprinter">إضافة الطابعة</button></div>
+  <div class="panel inbox" id="printbox" hidden><svg><use href="#i-file"/></svg><div class="grow"><strong>طابعة «BSM Desk»</strong><p class="mute" id="printtext"></p><p class="err" id="printerr" role="alert"></p></div><button id="addprinter">تثبيت الطابعة</button></div>
   <div class="lower"><div class="lowbar"><div class="tabs" role="tablist"><button role="tab" data-low="recent" aria-selected="true">الجلسات الحديثة</button><button role="tab" data-low="guests" aria-selected="false">أذونات الزوار</button></div><span class="grow"></span>
     <div class="styles" id="styles" role="radiogroup" aria-label="طريقة العرض"><button class="ico" role="radio" data-view="grid" title="شبكة" aria-label="شبكة"><svg><use href="#i-grid"/></svg></button><button class="ico" role="radio" data-view="list" title="قائمة" aria-label="قائمة"><svg><use href="#i-list"/></svg></button><button class="ico" role="radio" data-view="strip" title="شريط" aria-label="شريط"><svg><use href="#i-strip"/></svg></button></div>
     <button class="ico" id="fold" aria-expanded="true" title="طي القائمة" aria-label="طي القائمة"><svg><use href="#i-down"/></svg></button></div>
@@ -78,8 +78,8 @@
   <div class="card"><h2>عام</h2><div class="form"><label for="name">اسم هذا الجهاز</label><input id="name" maxlength="60">
     <label class="check"><input type="checkbox" id="autostart"><span>تشغيل البرنامج مع بدء ويندوز</span></label><div class="row"><button type="button" id="logs">فتح مجلد سجل الأعطال</button></div></div></div>
   <div class="card" id="syscard" hidden><h2>الطباعة وصلاحيات المدير</h2><div class="form">
-    <p class="mute">طابعة «BSM Desk» تظهر في كل البرامج. ما تطبعه عليها أثناء الاتصال ينتقل إلى الجهاز الآخر، وتُفتح هناك نافذة الطباعة. إضافتها تحتاج إلى موافقة ويندوز مرة واحدة.</p>
-    <div class="row"><button type="button" id="printer">إضافة الطابعة</button><span class="mute" id="printerstate"></span></div>
+    <p class="mute">طابعة «BSM Desk» تظهر في كل البرامج. ما تطبعه عليها أثناء الاتصال ينتقل إلى الجهاز الآخر، وتُفتح هناك نافذة الطباعة. تثبيتها يحتاج إلى موافقة ويندوز مرة واحدة.</p>
+    <div class="row"><button type="button" id="printer">تثبيت الطابعة</button><span class="mute" id="printerstate"></span></div><p class="err" id="printererr" role="alert"></p>
     <p class="mute">يمنع ويندوز التحكم بالنوافذ التي تعمل بصلاحيات المدير، إلا إذا كان BSM Desk يعمل بها أيضًا.</p>
     <div class="row"><button type="button" id="admin">إعادة التشغيل كمسؤول</button><span class="mute" id="adminstate"></span></div></div></div>
   <div class="card" id="issuecard" hidden><h2>إصدار تراخيص العملاء</h2><form class="form" id="issueform"><p class="mute">تظهر هذه الخانة على جهازك أنت فقط. كل ترخيص يعمل على جهاز واحد.</p>
