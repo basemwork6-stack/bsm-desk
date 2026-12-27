@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	version    = "2.9.0"
+	version    = "2.10.0"
 	askTimeout = 60 * time.Second
 	maxClip    = 60000
 
@@ -84,8 +84,9 @@ type session struct {
 	locked   bool     // the visitor locked the input here
 	focused  time.Time
 	tun      tunnels
-	elevate  bool   // Windows is asking here for administrator rights
-	doc      string // the document this window prints or sends to print
+	elevate  bool              // Windows is asking here for administrator rights
+	give     map[string]string // files this window may read, to send them
+	doc      string            // the document this window prints or sends to print
 }
 
 type grant struct {
@@ -222,7 +223,7 @@ func (a *app) deviceName() string {
 func (a *app) state() map[string]any {
 	return map[string]any{
 		"id": a.id, "online": a.online, "configured": a.serverURL() != "", "name": a.deviceName(),
-		"hasPassword": a.set.PasswordHash != "", "askWithPassword": a.set.AskWithPassword, "perms": a.set.Perms,
+		"hasPassword": a.set.PasswordHash != "", "perms": a.set.Perms,
 		"autostart": a.set.Autostart, "view": a.set.View, "keepAwake": a.set.KeepAwake,
 		"system": systemState(), "recents": a.set.Recents, "server": a.set.Server, "version": version,
 		"license": a.licenseState(), "once": a.once,
@@ -329,7 +330,9 @@ func (a *app) onIncoming(l *link) {
 	checking := false
 	l.onMessage = func(m message) {
 		if m.str("type") == "connect" {
-			if !checking && (a.incoming == nil || a.incoming.link != l) {
+			// While the request is shown here, a password may still come and opens at once
+			asking := a.incoming != nil && a.incoming.link == l
+			if !checking && (!asking || !a.incoming.accepted && m.str("password") != "") {
 				a.onConnect(l, m, &checking)
 			}
 		} else if a.incoming != nil && a.incoming.link == l && a.incoming.accepted {
@@ -357,12 +360,14 @@ var modes = map[string]bool{"control": true, "voice": true, "video": true, "file
 func (p perms) within(mode string) perms {
 	screen := mode == "control"
 	return perms{Control: p.Control && screen, Clipboard: p.Clipboard && screen, Files: p.Files, Commands: p.Commands && mode == "commands",
-		Sound: p.Sound && screen, Record: p.Record && screen, Restart: p.Restart && screen, Lock: p.Lock && p.Control && screen, Camera: p.Camera, Tunnel: p.Tunnel && screen}
+		Sound: p.Sound && screen, Record: p.Record && screen, Restart: p.Restart && screen, Lock: p.Lock && p.Control && screen, Camera: p.Camera, Tunnel: p.Tunnel && screen,
+		Browse: p.Browse && p.Files && (screen || mode == "files") && !phone}
 }
 
 func (a *app) onConnect(l *link, m message, checking *bool) {
 	reply := func(st string) { l.Send(message{"type": "status", "status": st}) }
-	if a.incoming != nil {
+	shown := a.incoming // the same request, waiting for an answer here
+	if shown != nil && shown.link != l {
 		reply("busy")
 		return
 	}
@@ -391,7 +396,11 @@ func (a *app) onConnect(l *link, m message, checking *bool) {
 	}
 	pw := clip(m.str("password"), 200)
 	if pw == "" {
-		a.ask(s)
+		if shown == nil {
+			a.ask(s)
+		} else {
+			s.link.Send(message{"type": "status", "status": "waiting", "password": true})
+		}
 		return
 	}
 	if time.Now().Before(a.lockUntil) {
@@ -412,18 +421,20 @@ func (a *app) onConnect(l *link, m message, checking *bool) {
 			case !ok:
 				reply("badpass")
 			case l.isClosed():
-			case a.incoming != nil:
-				reply("busy")
+			case a.incoming != nil && (a.incoming.link != l || a.incoming.accepted):
+				if a.incoming.link != l {
+					reply("busy")
+				}
 			default:
 				if once {
 					a.once = newOnce()
 				}
 				a.fails, a.lockUntil = 0, time.Time{}
-				if a.set.AskWithPassword {
-					a.ask(s)
-				} else {
-					a.accept(s)
+				if a.incoming != nil { // the question on the screen has its answer
+					s.win, s.timer = a.incoming.win, a.incoming.timer
+					a.incoming.accepted = true
 				}
+				a.accept(s)
 			}
 		})
 	}()
@@ -440,7 +451,7 @@ func (a *app) ask(s *session) {
 	}
 	s.timer = time.AfterFunc(askTimeout, func() { a.post(decline) })
 	a.open(s, windowOptions{File: "ask.html", Title: "طلب اتصال", Width: 440, Height: 560, Corner: true, OnTop: true, Fixed: true, OnClosed: decline})
-	s.link.Send(message{"type": "status", "status": "waiting"})
+	s.link.Send(message{"type": "status", "status": "waiting", "password": true}) // a password is taken meanwhile
 	a.refresh()
 }
 
@@ -786,19 +797,15 @@ func init() {
 		}},
 		"main:set": {"main", func(a *app, s *session, x args) (any, error) {
 			var p struct {
-				Name            *string
-				AskWithPassword *bool
-				Perms           *perms
-				Autostart       *bool
-				KeepAwake       *bool
-				View            *string
+				Name      *string
+				Perms     *perms
+				Autostart *bool
+				KeepAwake *bool
+				View      *string
 			}
 			x.get(0, &p)
 			if p.Name != nil {
 				a.set.Name = clip(strings.TrimSpace(*p.Name), 60)
-			}
-			if p.AskWithPassword != nil {
-				a.set.AskWithPassword = *p.AskWithPassword
 			}
 			if p.Perms != nil {
 				a.set.Perms = *p.Perms
@@ -1093,16 +1100,32 @@ func init() {
 			if !s.allowed(canFiles) {
 				return nil, errNotAllowed
 			}
+			to := x.str(3)
+			if to != "" && (s.kind != "host" || !s.allowed(canBrowse) || !filepath.IsAbs(to)) {
+				return nil, errNotAllowed
+			}
 			if s.files == nil {
 				s.files = &receiver{dir: a.filesDir(), open: map[string]*inFile{}}
 			}
 			size := int64(-1)
 			x.get(2, &size)
-			name, err := s.files.begin(x.str(0), x.str(1), size)
+			name, err := s.files.begin(x.str(0), x.str(1), size, to)
 			if err != nil {
 				log.Print("receiving a file: ", err)
 			}
 			return name, err
+		}},
+		"host:list": {"host", func(a *app, s *session, x args) (any, error) {
+			if a.incoming != s || !s.allowed(canBrowse) {
+				return nil, errNotAllowed
+			}
+			return listFolder(x.str(0))
+		}},
+		"host:give": {"host", func(a *app, s *session, x args) (any, error) {
+			if a.incoming != s || !s.allowed(canBrowse) {
+				return nil, errNotAllowed
+			}
+			return s.giveFile(x.str(0))
 		}},
 		"file:end": {"host view", func(a *app, s *session, x args) (any, error) {
 			if s.files == nil {

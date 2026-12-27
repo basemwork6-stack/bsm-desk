@@ -477,6 +477,7 @@ if (desk.phone) (() => {
       else if (!tips.hidden) tips.hidden = true;
       else if (full) setFull(false);
       else if (!box.hidden) openKeys(false);
+      else if (!$('files2').hidden) browse(false);
       else if (!pc.hidden) openPc(false);
       else if (!mice.hidden) openMice(false);
       else if (drawing) draw(false);

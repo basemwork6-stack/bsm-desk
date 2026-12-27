@@ -255,3 +255,18 @@ body:not(.session) #frames { position:absolute; inset:52px 0 0; z-index:-1; }
 #tunnellist { list-style:none; margin:12px 0; padding:0; }
 #tunnellist li { display:flex; align-items:center; gap:10px; border-bottom:1px solid var(--line); padding:4px 0; }
 #tunnelform label { display:block; margin-top:8px; }
+
+/* the files of the other computer */
+.files2 { flex:1; min-width:0; display:flex; flex-direction:column; background:var(--card); direction:rtl; }
+.stage:has(.files2:not([hidden])) .screen { display:none; }
+.files2 .row { padding:10px 14px; border-top:1px solid var(--line); flex-wrap:wrap; }
+.fsbar { display:flex; align-items:center; gap:4px; padding:6px 10px; border-bottom:1px solid var(--line); }
+#fspath { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:left; unicode-bidi:plaintext; }
+#fslist { flex:1; min-height:0; overflow:auto; list-style:none; margin:0; padding:4px 8px; }
+#fslist li > * { display:flex; align-items:center; gap:10px; width:100%; padding:7px 8px; border:0; border-radius:8px; background:none; text-align:start; cursor:pointer; }
+#fslist li > :hover { background:var(--soft); }
+#fslist svg { color:var(--brand); }
+#fslist input { width:17px; height:17px; accent-color:var(--brand); flex:none; }
+.fsname { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:right; }
+#fsnote { padding:2px 14px; min-height:1.8em; }
+body.talk:has(.files2:not([hidden])) .side { width:310px; border-inline-start:1px solid var(--line); }

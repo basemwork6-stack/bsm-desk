@@ -44,22 +44,26 @@ type receiver struct {
 	last [2]string // id and path of the last complete file
 }
 
-func (r *receiver) begin(id, name string, size int64) (string, error) {
+// begin starts a file in the folder "to", or in the usual one if that is empty.
+func (r *receiver) begin(id, name string, size int64, to string) (string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if size < 0 || len(r.open) >= 8 || r.open[id] != nil {
 		return "", errors.New("bad file")
 	}
-	if err := os.MkdirAll(r.dir, 0o755); err != nil {
-		return "", err
+	if to == "" {
+		to = r.dir
+		if err := os.MkdirAll(to, 0o755); err != nil {
+			return "", err
+		}
 	}
 	name = safeName(name)
 	ext := filepath.Ext(name)
 	stem := strings.TrimSuffix(name, ext)
 	for i := 0; i < 1000; i++ {
-		target := filepath.Join(r.dir, name)
+		target := filepath.Join(to, name)
 		if i > 0 {
-			target = filepath.Join(r.dir, fmt.Sprintf("%s (%d)%s", stem, i, ext))
+			target = filepath.Join(to, fmt.Sprintf("%s (%d)%s", stem, i, ext))
 		}
 		// Reserve the final name, so two transfers can't collide
 		h, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)

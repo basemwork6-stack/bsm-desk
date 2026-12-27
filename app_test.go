@@ -145,17 +145,17 @@ func TestFiles(t *testing.T) {
 	}
 	r := &receiver{dir: t.TempDir(), open: map[string]*inFile{}}
 	for _, id := range []string{"1", "2"} {
-		r.begin(id, "a.txt", 3)
+		r.begin(id, "a.txt", 3, "")
 		r.write(id, strings.NewReader("abc"))
 		if _, err := r.end(id); err != nil {
 			t.Fatal(err)
 		}
 	}
-	r.begin("3", "b.txt", 3)
+	r.begin("3", "b.txt", 3, "")
 	if _, err := r.write("3", strings.NewReader("abcd")); err == nil {
 		t.Fatal("too long accepted")
 	}
-	r.begin("4", "c.txt", 3)
+	r.begin("4", "c.txt", 3, "")
 	if _, err := r.end("4"); err == nil {
 		t.Fatal("short accepted")
 	}

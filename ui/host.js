@@ -40,6 +40,14 @@ async function offer(opts) {
 const sendInfo = () => peer.send({ k: 'info', perms, sound: !!noise, screens, text: true, admin: info.admin });
 let drew = false;
 let recording = false;
+let looked = false;
+// A file on this computer's disk, read piece by piece as it is sent
+const diskFile = ({ id, name, size }) => ({ name, size, slice: (from, to) => ({ arrayBuffer: async () => {
+  if (from >= size) return new ArrayBuffer(0);
+  const r = await fetch(`give?id=${id}`, { headers: { Range: `bytes=${from}-${Math.min(to, size) - 1}` } });
+  if (r.status !== 206) throw new Error(`reading: ${r.status}`);
+  return r.arrayBuffer();
+} }) });
 let locked = false;
 function showState() {
   const t = [locked && 'قفل الجهاز الآخر الماوس ولوحة المفاتيح هنا. اضغط Esc ثلاث ثوانٍ لفتحهما.', recording && 'الجهاز الآخر يسجّل هذه الجلسة.'].filter(Boolean);
@@ -121,6 +129,19 @@ let info;
     else if (m.k === 'draw') { if (!drew) { drew = true; peer.say('الجهاز الآخر يرسم على شاشتك', 'sys'); } desk.call('host:draw', { begin: m.b === 1, clear: m.x === undefined, x: m.x, y: m.y, color: m.c }); }
     else if (m.k === 'lock') desk.call('host:lock', m.on === true).then((on) => { if (on !== (m.on === true)) peer.send({ k: 'locked', on }); });
     else if (m.k === 'restart') desk.call('host:restart').then(() => { peer.say('طلب الجهاز الآخر إعادة تشغيل هذا الجهاز', 'sys'); peer.send({ k: 'restarting' }); }, () => peer.send({ k: 'restart-no' }));
+    else if (m.k === 'ls') {
+      const no = () => peer.send({ k: 'ls', n: m.n, no: true });
+      desk.call('host:list', String(m.p || '')).then((r) => {
+        if (!looked) { looked = true; peer.say('يتصفح الجهاز الآخر ملفات هذا الجهاز', 'sys'); }
+        // In parts, as one message can't hold a very large folder
+        for (let i = 0; i === 0 || i < r.list.length; i += 200) peer.send({ k: 'ls', n: m.n, list: r.list.slice(i, i + 200), more: i + 200 < r.list.length, path: r.path, up: r.up, cut: r.cut });
+      }).catch(no);
+    } else if (m.k === 'get' && Array.isArray(m.p)) {
+      for (const p of m.p.slice(0, 1000)) {
+        try { peer.sendFiles([diskFile(await desk.call('host:give', String(p)))]); }
+        catch { peer.send({ k: 'get-no', name: String(p).split(/[\\/]/).pop() }); }
+      }
+    }
     else if (m.k === 'lockscreen') desk.call('host:lockscreen').then(() => peer.say('أقفل الجهاز الآخر شاشة هذا الجهاز', 'sys'), () => peer.send({ k: 'action-no' }));
     else if (m.k === 'signout') desk.call('host:signout').catch(() => peer.send({ k: 'action-no' }));
     else if (m.k === 'elevate') desk.call('host:elevate').then((token) => { peer.send({ k: 'elevating', token }); peer.say('يطلب الجهاز الآخر تشغيل البرنامج هنا بصلاحيات المدير. إن وافقت فاضغط «نعم» في نافذة ويندوز.', 'sys'); }, () => peer.send({ k: 'action-no' }));

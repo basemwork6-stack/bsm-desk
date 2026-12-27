@@ -105,3 +105,11 @@
 .phone .pad { padding:18px 14px; }
 .phone .askperms { grid-template-columns:minmax(0,1fr); }
 .phone .actions button { min-height:50px; }
+
+/* the other computer's files: transfers sit below the list */
+.phone .fstime { display:none; }
+.phone #fslist input { width:22px; height:22px; }
+.phone .files2 .row button { flex:1 1 auto; }
+.phone .stage:has(.files2:not([hidden])) { flex-direction:column; }
+.phone .view .stage:has(.files2:not([hidden])) .side { position:static; width:auto; height:38%; border-radius:0; }
+.phone .stage:has(.files2:not([hidden])) ~ *,.phone .stage:has(.files2:not([hidden])) .dockback { display:none; }

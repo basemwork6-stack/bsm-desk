@@ -17,6 +17,7 @@ type perms struct {
 	Restart   bool `json:"restart"`
 	Lock      bool `json:"lock"` // locking the mouse and keyboard here
 	Camera    bool `json:"camera"`
+	Browse    bool `json:"browse"` // looking through the folders here and taking files
 	Tunnel    bool `json:"tunnel"` // connections to addresses this computer can reach
 }
 
@@ -28,30 +29,34 @@ type recent struct {
 }
 
 type settings struct {
-	file            string
-	Name            string    `json:"name"`
-	PasswordHash    string    `json:"passwordHash"`
-	AskWithPassword bool      `json:"askWithPassword"`
-	Perms           perms     `json:"perms"`
-	Autostart       bool      `json:"autostart"`
-	KeepAwake       bool      `json:"keepAwake"`
-	Recents         []recent  `json:"recents"`
-	Server          string    `json:"server"`
-	View            string    `json:"view"` // how recent sessions are shown
-	Key             string    `json:"key"`
-	Book            []contact `json:"book,omitempty"`
-	History         []*visit  `json:"history,omitempty"`
-	License         string    `json:"license,omitempty"`
-	OwnerKey        string    `json:"ownerKey,omitempty"` // sealed; only on the developer's computer
-	Issued          []issued  `json:"issued,omitempty"`   // licences made here
-	TrayHintShown   bool      `json:"trayHintShown"`
+	file          string
+	Name          string    `json:"name"`
+	PasswordHash  string    `json:"passwordHash"`
+	Perms         perms     `json:"perms"`
+	Autostart     bool      `json:"autostart"`
+	KeepAwake     bool      `json:"keepAwake"`
+	Recents       []recent  `json:"recents"`
+	Server        string    `json:"server"`
+	View          string    `json:"view"` // how recent sessions are shown
+	Key           string    `json:"key"`
+	Book          []contact `json:"book,omitempty"`
+	History       []*visit  `json:"history,omitempty"`
+	License       string    `json:"license,omitempty"`
+	OwnerKey      string    `json:"ownerKey,omitempty"` // sealed; only on the developer's computer
+	Issued        []issued  `json:"issued,omitempty"`   // licences made here
+	TrayHintShown bool      `json:"trayHintShown"`
 }
 
 func loadSettings(dir string) *settings {
-	s := &settings{file: filepath.Join(dir, "settings.json"), Perms: perms{Control: true, Clipboard: true, Files: true, Camera: true}}
+	s := &settings{file: filepath.Join(dir, "settings.json"), Perms: perms{Control: true, Clipboard: true, Files: true, Browse: true, Camera: true}}
 	data, err := os.ReadFile(s.file)
 	if err == nil {
 		err = json.Unmarshal(data, s)
+		var had struct{ Perms map[string]any }
+		json.Unmarshal(data, &had)
+		if _, ok := had.Perms["browse"]; !ok { // from before 2.10: who may control may also see the files
+			s.Perms.Browse = s.Perms.Control && s.Perms.Files
+		}
 	}
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		// Keep a damaged file: it holds this device's number

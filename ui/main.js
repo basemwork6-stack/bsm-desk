@@ -293,7 +293,6 @@ function render(s) {
   $('gopw').textContent = s.hasPassword ? 'تغييرها' : 'تعيين كلمة مرور';
   $('pwstate').textContent = s.hasPassword ? 'كلمة المرور مفعّلة.' : 'لا توجد كلمة مرور، وكل اتصال يحتاج إلى موافقتك.';
   $('pwclear').hidden = !s.hasPassword;
-  $('askpw').checked = s.askWithPassword;
   $('once').textContent = s.once;
   renderPerms();
   $('autostart').checked = s.autostart;
@@ -363,7 +362,6 @@ $('pwform').addEventListener('submit', async (e) => {
 });
 $('logs').addEventListener('click', () => desk.call('main:logs'));
 $('pwclear').addEventListener('click', () => desk.call('main:password', ''));
-$('askpw').addEventListener('change', () => desk.call('main:set', { askWithPassword: $('askpw').checked }));
 $('autostart').addEventListener('change', () => desk.call('main:set', { autostart: $('autostart').checked }));
 $('keepawake').addEventListener('change', () => desk.call('main:set', { keepAwake: $('keepawake').checked }));
 $('sendmail').addEventListener('click', () => desk.call('main:mail'));

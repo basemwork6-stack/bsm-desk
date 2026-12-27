@@ -75,6 +75,10 @@ func startWeb(a *app) (*webServer, error) {
 			a.serveBus(rw, r, v.(*session))
 			return
 		}
+		if rest == "give" {
+			a.serveGiven(rw, r, v.(*session))
+			return
+		}
 		if rest == "tunnel" {
 			a.serveTunnel(rw, r, v.(*session))
 			return

@@ -113,11 +113,12 @@ class Peer extends EventTarget {
   }
 
   // ---- sending ----
-  sendFiles(files, print = false) {
+  // "to" is a folder on the other computer, if not the usual one
+  sendFiles(files, print = false, to = '') {
     if (this.file.readyState !== 'open') return;
     this.emit('activity');
     for (const f of files) {
-      const job = { f, print, id: crypto.randomUUID(), ui: this.row(f.name, f.size, true), acked: 0 };
+      const job = { f, print, to, id: crypto.randomUUID(), ui: this.row(f.name, f.size, true), acked: 0 };
       job.ui.cancel.addEventListener('click', () => { job.stop = 'أُلغي الإرسال'; job.wake?.(); if (this.queue.indexOf(job) > 0) { this.queue.splice(this.queue.indexOf(job), 1); job.ui.finish(job.stop); } });
       this.queue.push(job);
     }
@@ -130,6 +131,7 @@ class Peer extends EventTarget {
       const job = this.queue[0];
       try { await this.sendOne(job); } catch (e) { console.error(e); job.stop ||= 'تعذّر إرسال الملف. إن كان مجلدًا فاضغطه أولًا في ملف ZIP'; this.fileMsg({ f: 'abort', id: job.id }); }
       job.ui.finish(job.stop || (job.print ? 'وصل المستند، وفُتحت نافذة الطباعة على الجهاز الآخر' : 'وصل الملف إلى الجهاز الآخر'));
+      if (!job.stop) this.emit('sent', job.to);
       this.queue.shift();
     }
     this.pumping = false;
@@ -144,13 +146,14 @@ class Peer extends EventTarget {
       job.wake();
     });
     await f.slice(0, 1).arrayBuffer(); // fails early for folders and unreadable files
-    this.fileMsg({ f: 'offer', id, name: f.name, size: f.size, print: job.print });
+    this.fileMsg({ f: 'offer', id, name: f.name, size: f.size, print: job.print, to: job.to || undefined });
     const late = setTimeout(() => { job.stop ||= 'لم يرد الجهاز الآخر على الملف. أعد الاتصال ثم أرسله من جديد'; job.wake?.(); }, 20000);
     await until(() => job.ready);
     clearTimeout(late);
     let sent = 0;
     while (sent < f.size && !job.stop) {
       const block = await f.slice(sent, sent + CHUNK * 16).arrayBuffer();
+      if (!block.byteLength) throw new Error('shorter than it was');
       for (let o = 0; o < block.byteLength && !job.stop; o += CHUNK) {
         if (this.file.readyState !== 'open') throw new Error('closed');
         this.file.send(block.slice(o, o + CHUNK));
@@ -187,8 +190,8 @@ class Peer extends EventTarget {
     const r = this.incoming?.id === m.id ? this.incoming : null;
     if (m.f === 'offer') {
       try {
-        const name = await desk.call('file:begin', m.id, m.name, m.size);
-        this.incoming = { print: m.print === true, id: m.id, size: m.size, got: 0, held: [], heldBytes: 0, ui: this.row(name, m.size, false) };
+        const name = await desk.call('file:begin', m.id, m.name, m.size, typeof m.to === 'string' ? m.to : '');
+        this.incoming = { print: m.print === true, id: m.id, size: m.size, to: m.to, got: 0, held: [], heldBytes: 0, ui: this.row(name, m.size, false) };
         const me = this.incoming;
         me.ui.cancel.addEventListener('click', () => this.refuse(me, 'أُلغي الاستلام'));
         this.fileMsg({ f: 'ready', id: m.id });
@@ -202,7 +205,7 @@ class Peer extends EventTarget {
       this.incoming = null;
       try { 
         await desk.call('file:end', r.id);
-        r.ui.finish('حُفظ في التنزيلات، مجلد BSM Desk', true);
+        r.ui.finish(r.to ? `حُفظ في ${r.to}` : 'حُفظ في التنزيلات، مجلد BSM Desk', !r.to);
         this.fileMsg({ f: 'done', id: r.id });
         if (r.print) desk.call('file:print', r.id).catch(() => this.say('لا يمكن طباعة هذا النوع من الملفات مباشرة. افتحه واطبعه من برنامجه', 'sys'));
       }

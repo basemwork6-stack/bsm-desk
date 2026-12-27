@@ -110,6 +110,156 @@ const prefs = async (m) => { await m.main.click('#mainmenu'); await m.main.click
 const choose = async (v, menu, item) => { await v.click(menu); await v.click(item); };
 const sh = (m, cmd, ...a) => execFileSync(cmd, a, { env: m.env, input: m.input }).toString();
 
+// Getting in by password or by the other side's yes, whichever comes first; and its files
+async function entry() {
+  const [A, B] = await Promise.all([machine('A', `:${D}`), machine('B', `:${D + 1}`)]);
+  await prefs(B);
+  await B.main.fill('#pw', 'long-password');
+  await B.main.click('#pwform button.primary');
+  await B.main.waitForFunction(() => document.getElementById('pwstate').textContent.includes('مفعّلة'));
+  const open = async (mode = 'control') => {
+    if (await A.main.isVisible('#hometab')) await A.main.click('#hometab');
+    await A.main.fill('#peer', B.id);
+    await A.main.click(`[data-mode=${mode}]`);
+    await A.main.click('#go');
+    return A.page('view.html');
+  };
+  const live = (v) => v.waitForFunction(() => document.getElementById('over').hidden && document.getElementById('video').videoWidth > 0 && peer.pc.connectionState === 'connected');
+  const free = () => until('both free', async () => await A.count() === 1 && await B.count() === 1);
+  const title = (v, x) => v.waitForFunction((x) => document.getElementById('title').textContent.includes(x), x);
+
+  let v = await open();
+  await title(v, 'بانتظار الموافقة'); // nothing was clicked or typed here
+  await A.main.screenshot({ path: `${shots}/e-wait.png` });
+  let q = await B.page('ask.html');
+  await q.screenshot({ path: `${shots}/e-ask.png` });
+  await q.click('#yes:enabled');
+  await live(v);
+  await v.click('#end');
+  await free();
+  step('the request shows at once, and a yes is enough');
+
+  v = await open();
+  await title(v, 'بانتظار الموافقة');
+  q = await B.page('ask.html');
+  await v.fill('#pw', 'wrong-one');
+  await v.click('#go');
+  await title(v, 'غير صحيحة');
+  assert.equal(q.isClosed(), false); // the question still stands
+  await v.fill('#pw', 'long-password');
+  await v.click('#go');
+  await live(v);
+  await until('question gone', () => q.isClosed());
+  assert.equal(await B.count(), 2);
+  await v.click('#end');
+  await free();
+  step('the password opens without a yes');
+
+  v = await open();
+  await title(v, 'بانتظار الموافقة');
+  await v.fill('#pw', 'wrong-one');
+  await v.click('#go');
+  await title(v, 'غير صحيحة');
+  await (await B.page('ask.html')).click('#yes:enabled');
+  await live(v);
+  await v.click('#end');
+  await free();
+  step('a yes after a wrong password');
+
+  v = await open();
+  await title(v, 'بانتظار الموافقة');
+  await v.evaluate(() => { takesPw = false; }); // as with a program from before 2.10
+  await v.fill('#pw', 'long-password');
+  await v.click('#go');
+  await live(v);
+  assert.equal(await B.count(), 2);
+  await v.click('#end');
+  await free();
+
+  v = await open();
+  await title(v, 'بانتظار الموافقة');
+  await (await B.page('ask.html')).click('#no');
+  await title(v, 'لم تأتِ الموافقة');
+  await v.fill('#pw', 'long-password');
+  await v.click('#go');
+  await live(v);
+  step('password for an older program, and after a no');
+
+  // files over there
+  const there = path.join(root, 'there');
+  const crypto = require('crypto');
+  fs.mkdirSync(path.join(there, 'مجلد العمل'), { recursive: true });
+  const big = crypto.randomBytes(7_300_001);
+  fs.writeFileSync(path.join(there, 'مجلد العمل', 'تقرير 2026.bin'), big);
+  fs.writeFileSync(path.join(there, 'مجلد العمل', 'empty.txt'), '');
+  for (let i = 0; i < 450; i++) fs.writeFileSync(path.join(there, `file ${String(i).padStart(3, '0')}.txt`), 'x'.repeat(i));
+  await v.click('#send');
+  await v.click('#browse');
+  await v.waitForFunction(() => document.querySelectorAll('#fslist li').length > 0);
+  assert.equal(await v.isDisabled('#fsput'), true);
+  await v.evaluate((p) => go(p), there);
+  await v.waitForFunction(() => document.querySelectorAll('#fslist li').length === 451);
+  await v.click('#fslist li:first-child button');
+  await v.waitForFunction(() => document.querySelectorAll('#fslist li').length === 2);
+  for (const c of await v.locator('#fslist input').all()) await c.check();
+  await A.main.screenshot({ path: `${shots}/e-files.png` });
+  await v.click('#fsget');
+  await until('both came', () => fs.existsSync(path.join(A.inbox, 'تقرير 2026.bin')) && fs.statSync(path.join(A.inbox, 'تقرير 2026.bin')).size === big.length && fs.existsSync(path.join(A.inbox, 'empty.txt')));
+  assert.ok(fs.readFileSync(path.join(A.inbox, 'تقرير 2026.bin')).equals(big));
+  await A.main.screenshot({ path: `${shots}/e-got.png` });
+  step('looking through folders and taking files');
+
+  const mine = path.join(root, 'ملف للإرسال.bin');
+  const data = crypto.randomBytes(3_000_000);
+  fs.writeFileSync(mine, data);
+  await v.setInputFiles('#fspick', [mine]);
+  await v.waitForFunction(() => [...document.querySelectorAll('#fslist .fsname')].some((x) => x.textContent === 'ملف للإرسال.bin'));
+  assert.ok(fs.readFileSync(path.join(there, 'مجلد العمل', 'ملف للإرسال.bin')).equals(data));
+  await v.click('#fsup');
+  await v.waitForFunction(() => document.querySelectorAll('#fslist li').length === 451);
+  await v.evaluate(() => go('/no/such/folder'));
+  await v.waitForFunction(() => document.getElementById('fsnote').textContent.includes('تعذّر فتح'));
+  await v.click('#fsclose');
+  assert.equal(await v.isVisible('#screen'), true);
+  await v.click('#end');
+  await free();
+  step('sending into the open folder');
+
+  // not allowed: the page's own button is not what protects
+  await B.main.click('#hometab');
+  await B.main.click('[data-low=guests]');
+  await B.main.click('#unlock');
+  await B.main.click('[data-perm=browse]');
+  await until('saved', () => JSON.parse(fs.readFileSync(path.join(B.dir, 'settings.json'))).perms.browse === false);
+  v = await open();
+  await title(v, 'بانتظار الموافقة');
+  await v.fill('#pw', 'long-password');
+  await v.click('#go');
+  await live(v);
+  await v.waitForFunction(() => perms.files === true);
+  assert.equal(await v.isDisabled('#browse'), true);
+  const h = await B.page('host.html');
+  assert.deepEqual(await h.evaluate(async (p) => { const no = (x) => x.then(() => 'ok', () => 'no'); return [await no(desk.call('host:list', p)), await no(desk.call('host:give', `${p}/file 001.txt`)), await no(desk.call('file:begin', 'x', 'a.txt', 1, p)), (await fetch('give?id=1')).status]; }, there), ['no', 'no', 'no', 403]);
+  await v.click('#end');
+  await free();
+  step('nothing of it without the permission');
+
+  v = await open('files');
+  await (await B.page('ask.html')).click('#yes:enabled');
+  await v.waitForFunction(() => peer?.pc.connectionState === 'connected');
+  assert.equal(await v.isVisible('#files2'), false);
+  await v.click('#end');
+  await free();
+  await B.main.click('[data-perm=browse]');
+  await sleep(300);
+  v = await open('files');
+  await (await B.page('ask.html')).click('#yes:enabled');
+  await v.waitForFunction(() => document.querySelectorAll('#fslist li').length > 0);
+  await A.main.screenshot({ path: `${shots}/e-filemode.png` });
+  step('the files kind of session opens on them');
+  console.log('ALL PASSED');
+}
+
 // The actions menu: screenshot, Ctrl+Alt+Del choices, tunnels, administrator rights; and typed text
 async function actions() {
   const [A, B] = await Promise.all([machine('A', `:${D}`), machine('B', `:${D + 1}`)]);
@@ -296,7 +446,7 @@ async function toolbar() {
   await v.click('[data-keys="AltLeft ShiftLeft"]');
   await until('keys', () => { const t = fs.readFileSync(log, 'utf8'); return t.includes('Alt_L') && /Shift_L/.test(t); }, 5000);
   await v.click('#rights');
-  assert.equal(await v.locator('#rightslist .yes').count(), 4);
+  assert.equal(await v.locator('#rightslist .yes').count(), 5);
   await A.main.screenshot({ path: `${shots}/rights.png` });
   await v.click('#rights');
   await v.click('#display');
@@ -828,6 +978,22 @@ async function phone() {
   await until('file at B', () => fs.existsSync(path.join(B.inbox, 'صورة.bin')) && fs.readFileSync(path.join(B.inbox, 'صورة.bin')).equals(fs.readFileSync(doc)));
   await h.setInputFiles('#files', doc);
   await until('file at the phone', () => fs.existsSync(path.join(A.inbox, 'صورة.bin')) && fs.readFileSync(path.join(A.inbox, 'صورة.bin')).equals(fs.readFileSync(doc)));
+  await A.main.evaluate(() => phoneBack());
+  await v.click('#send');
+  await v.click('#browse');
+  await v.waitForFunction(() => document.querySelectorAll('#fslist li').length > 0);
+  await v.evaluate((p) => go(p), B.inbox);
+  await v.waitForFunction(() => document.querySelectorAll('#fslist li').length === 1);
+  await v.locator('#fslist input').check();
+  await fits(A.main, 'files');
+  await A.main.screenshot({ path: `${shots}/p-files.png` });
+  await v.click('#fsget');
+  await until('taken by the phone', () => fs.existsSync(path.join(A.inbox, 'صورة (1).bin')) && fs.readFileSync(path.join(A.inbox, 'صورة (1).bin')).equals(fs.readFileSync(doc)));
+  await sleep(300);
+  await A.main.screenshot({ path: `${shots}/p-files2.png` });
+  await A.main.evaluate(() => phoneBack());
+  await A.main.evaluate(() => phoneBack());
+  assert.equal(await v.isVisible('#files2'), false);
   step('files both ways');
   await v.click('#end');
   await until('both free', async () => await A.count() === 1 && await B.count() === 1);
@@ -836,7 +1002,7 @@ async function phone() {
   await B.main.click('#go');
   let w = await B.page('view.html');
   await w.click('#go');
-  await w.waitForFunction(() => document.getElementById('title').textContent.includes('رُفض'));
+  await w.waitForFunction(() => document.getElementById('title').textContent.includes('الموافقة'));
   await w.click('#cancel');
   await until('closed', async () => await B.count() === 1);
   await B.main.fill('#peer', A.id);
@@ -859,6 +1025,7 @@ async function phone() {
 }
 
 (async () => {
+  if (PART === '8') { await entry(); return; }
   if (PART === '6') { await actions(); return; }
   if (PART === '7') { await phone(); return; }
   if (PART === '5') { await toolbar(); return; }
@@ -877,9 +1044,7 @@ async function phone() {
     if (mode === 'voice') { await from.main.click('[data-mode=video]'); await from.main.check('#voiceonly'); } else await from.main.click(`[data-mode=${mode}]`);
     await from.main.click('#go');
     const v = await from.page('view.html');
-    await v.waitForSelector('#go:visible');
-    if (pw) await v.fill('#pw', pw);
-    await v.click('#go');
+    if (pw) { await v.waitForSelector('#go:visible'); await v.fill('#pw', pw); await v.click('#go'); }
     return v;
   };
   const live = (v) => v.waitForFunction(() => document.getElementById('over').hidden && document.getElementById('video').videoWidth > 0);
@@ -905,7 +1070,7 @@ async function phone() {
   const q = await B.page('ask.html');
   await q.waitForSelector('#yes:enabled');
   await q.click('#no');
-  await title(v, 'رُفض');
+  await title(v, 'لم تأتِ');
   await v.click('#cancel');
   await gone(A);
   step('refused request shows nothing');

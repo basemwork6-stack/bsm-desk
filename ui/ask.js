@@ -3,7 +3,7 @@ const $ = (id) => document.getElementById(id);
 const boxes = [...document.querySelectorAll('[data-perm]')];
 desk.call('ask:info').then((i) => {
   $('title').textContent = {
-    control: 'جهاز آخر يريد رؤية شاشتك والتحكم بها', voice: 'مكالمة صوتية واردة', video: 'مكالمة فيديو واردة', files: 'جهاز آخر يريد إرسال ملفات إليك', commands: 'جهاز آخر يريد تنفيذ أوامر على جهازك',
+    control: 'جهاز آخر يريد رؤية شاشتك والتحكم بها', voice: 'مكالمة صوتية واردة', video: 'مكالمة فيديو واردة', files: 'جهاز آخر يريد نقل الملفات مع جهازك', commands: 'جهاز آخر يريد تنفيذ أوامر على جهازك',
   }[i.mode];
   $('yes').textContent = i.mode === 'voice' || i.mode === 'video' ? 'رد' : 'موافقة';
   if (i.mode !== 'control') for (const e of document.querySelectorAll('.only-control')) e.hidden = true;
@@ -13,6 +13,7 @@ desk.call('ask:info').then((i) => {
   if (i.mode === 'voice' || i.mode === 'commands') document.querySelector('[data-perm=camera]').parentElement.hidden = true;
   $('id').textContent = i.peerId.replace(/(\d{3})(?=\d)/g, '$1 ');
   $('name').textContent = i.name ? `الاسم الذي أرسله: ${i.name}` : '';
+  if (desk.phone || i.mode !== 'control' && i.mode !== 'files') document.querySelector('[data-perm=browse]').parentElement.hidden = true;
   for (const b of boxes) b.checked = i.perms[b.dataset.perm];
   let left = i.seconds;
   const tick = () => { $('left').textContent = `(${left--})`; };
