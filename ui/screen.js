@@ -12,6 +12,7 @@ window.startCapture = async () => {
     track.onended = () => fail('ended');
     const { ice } = await desk.call('screen:info');
     pc = new RTCPeerConnection({ iceServers: ice });
+    relayWhenNeeded(pc, 1);
     pc.onicecandidate = ({ candidate }) => { if (candidate) desk.call('screen:signal', { type: 'ice', c: candidate.toJSON() }); };
     pc.onconnectionstatechange = () => {
       if (pc.connectionState === 'connected') tune();

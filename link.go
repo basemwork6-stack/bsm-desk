@@ -16,6 +16,7 @@ const (
 
 var (
 	reID    = regexp.MustCompile(`^[1-9]\d{8}$`)
+	reRelay = regexp.MustCompile(`^[0-9a-f]{48}$`)
 	reHex32 = regexp.MustCompile(`^[0-9a-f]{32}$`)
 )
 

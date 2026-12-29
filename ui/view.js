@@ -39,8 +39,10 @@ const STATUS = {
 const CLOSED = {
   limit: ['بلغت عدد الجلسات المسموح', 'أغلق جلسة مفتوحة مع جهاز آخر، أو فعّل ترخيصًا أكبر من الإعدادات.'],
   offline: ['تعذّر الوصول إلى الجهاز', 'تأكد من الرقم، ومن أن البرنامج مفتوح على الجهاز الآخر ومتصل بالإنترنت أو بالشبكة نفسها.'],
+  noserver: ['هذا الجهاز غير متصل بخادم الأرقام', 'لا يمكن الوصول إلى أجهزة خارج شبكتك الآن. السبب مكتوب في الشاشة الرئيسية تحت رقم هذا الجهاز.'],
+  absent: ['الجهاز الآخر غير متصل الآن', 'لا يراه خادم الأرقام. افتح BSM Desk على الجهاز الآخر، وتأكد أن النقطة بجانب «هذا الجهاز» خضراء. إن كانت حمراء فالسبب مكتوب تحت الرقم هناك.'],
   denied: STATUS.denied,
-  network: ['تعذّر الاتصال المباشر بين الجهازين', 'إحدى الشبكتين تمنع الاتصال المباشر. جرّب شبكة أخرى لأحد الجهازين.'],
+  network: ['تعذّر الاتصال بين الجهازين', 'لم ينجح الطريق المباشر ولا الطريق عبر الخادم. تأكد أن الجهازين بالنسخة 2.11.1 أو أحدث، ثم حاول من جديد.'],
 };
 
 function dial(pw) {
@@ -76,7 +78,7 @@ function carryOn() {
 function finish(reason) {
   if (redial !== null) { const pw = redial; redial = null; setTimeout(() => dial(pw), 700); return; }
   if (Date.now() < resuming.until) { carryOn(); return; }
-  if (reason === 'offline' && Date.now() < wakeUntil) { // it is still starting up
+  if ((reason === 'offline' || reason === 'absent') && Date.now() < wakeUntil) { // it is still starting up
     setTimeout(() => { if (Date.now() < wakeUntil) desk.call('session:dial'); else finish('offline'); }, 2000);
     return;
   }
@@ -87,7 +89,7 @@ function finish(reason) {
   const [t, d] = CLOSED[reason] || ['انتهى الاتصال', ''];
   if (reason === 'denied' && !peer) { mode = 'dial'; overlay(t, d, { pw: true, go: 'اتصال من جديد' }); return; }
   mode = 'again';
-  if (reason === 'offline' && info.canWake) { mode = 'wake'; overlay(t, 'قد يكون الجهاز في وضع السكون. يمكن إيقاظه إذا كان على شبكتك نفسها وكان كرت الشبكة فيه يسمح بذلك.', { go: 'إيقاظ الجهاز والاتصال' }); return; }
+  if ((reason === 'offline' || reason === 'absent') && info.canWake) { mode = 'wake'; overlay(t, 'قد يكون الجهاز في وضع السكون. يمكن إيقاظه إذا كان على شبكتك نفسها وكان كرت الشبكة فيه يسمح بذلك.', { go: 'إيقاظ الجهاز والاتصال' }); return; }
   overlay(t, d, { go: 'اتصال من جديد' });
 }
 
@@ -234,6 +236,7 @@ async function onScreen(m) {
     scr?.close();
     earlyIce = [];
     const pc = scr = new RTCPeerConnection({ iceServers: info.ice });
+    relayWhenNeeded(pc, 1);
     pc.onicecandidate = ({ candidate }) => { if (candidate && scr === pc) send({ k: 'scr', m: { type: 'ice', c: candidate.toJSON() } }); };
     pc.ontrack = ({ track, receiver }) => { receiver.jitterBufferTarget = 0; if (scr === pc) video.srcObject = new MediaStream([track]); };
     await pc.setRemoteDescription(m.d);

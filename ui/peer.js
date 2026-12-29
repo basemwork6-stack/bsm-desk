@@ -9,6 +9,7 @@ class Peer extends EventTarget {
   constructor(info) {
     super();
     this.pc = new RTCPeerConnection({ iceServers: info.ice, bundlePolicy: 'max-bundle' });
+    relayWhenNeeded(this.pc, 0);
     this.ctl = this.pc.createDataChannel('ctl', { negotiated: true, id: 1 });
     this.file = this.pc.createDataChannel('file', { negotiated: true, id: 2 });
     this.file.binaryType = 'arraybuffer';

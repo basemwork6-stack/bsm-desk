@@ -21,7 +21,7 @@ import (
 )
 
 const (
-	version    = "2.11.0"
+	version    = "2.11.1"
 	askTimeout = 60 * time.Second
 	maxClip    = 60000
 
@@ -59,38 +59,40 @@ type windowOptions struct {
 
 // session is one window's work: being asked, being viewed, or viewing.
 type session struct {
-	kind     string // main, ask, host, view
-	win      window
-	bus      bus
-	token    string
-	peerID   string
-	name     string
-	version  string // of the program on the other side; empty before 2.2
-	mode     string // control, voice, video, files, commands
-	perms    perms
-	link     *link
-	grant    string // one-time token to present when dialing
-	accepted bool
-	byPerson bool // accepted by a click, not by password
-	checking bool
-	timer    *time.Timer
-	clipOn   bool
-	files    *receiver
-	console  *console
-	rec      *os.File // the recording being written
-	parent   *session // of a further screen: the session it belongs to
-	other    *session // the further screen shown now
-	base     screen   // the screen this window captures
-	shown    screen   // the screen the visitor sees
-	visit    *visit   // its line in the history
-	locked   bool     // the visitor locked the input here
-	focused  time.Time
-	slot     int       // the place of its window among the guests' windows
-	input    *injector // what this guest holds down here
-	tun      tunnels
-	elevate  bool              // Windows is asking here for administrator rights
-	give     map[string]string // files this window may read, to send them
-	doc      string            // the document this window prints or sends to print
+	kind       string // main, ask, host, view
+	win        window
+	bus        bus
+	token      string
+	peerID     string
+	name       string
+	version    string // of the program on the other side; empty before 2.2
+	mode       string // control, voice, video, files, commands
+	perms      perms
+	link       *link
+	grant      string // one-time token to present when dialing
+	accepted   bool
+	byPerson   bool // accepted by a click, not by password
+	checking   bool
+	timer      *time.Timer
+	clipOn     bool
+	files      *receiver
+	console    *console
+	rec        *os.File // the recording being written
+	parent     *session // of a further screen: the session it belongs to
+	other      *session // the further screen shown now
+	base       screen   // the screen this window captures
+	shown      screen   // the screen the visitor sees
+	visit      *visit   // its line in the history
+	locked     bool     // the visitor locked the input here
+	focused    time.Time
+	relay      *relay    // the way through the server, once it is needed
+	relayToken string    // names that way; both sides have it
+	slot       int       // the place of its window among the guests' windows
+	input      *injector // what this guest holds down here
+	tun        tunnels
+	elevate    bool              // Windows is asking here for administrator rights
+	give       map[string]string // files this window may read, to send them
+	doc        string            // the document this window prints or sends to print
 }
 
 type grant struct {
@@ -111,6 +113,8 @@ type app struct {
 	server    atomic.Pointer[serverTransport]
 	online    bool
 	ice       []any
+	why       string               // why the server can't be reached
+	absent    map[string]time.Time // devices the server didn't know
 	main      *session
 	guests    []*session // asking to come in, or connected here
 	locker    *session   // whose lock is on the mouse and keyboard here
@@ -133,7 +137,7 @@ type app struct {
 }
 
 func newApp(dataDir, downloads string) (*app, error) {
-	a := &app{jobs: make(chan func(), 256), views: map[*session]bool{}, tabs: map[int]*tab{}, grants: map[string]grant{}, input: newInjector(newInputBackend()), downloads: downloads}
+	a := &app{absent: map[string]time.Time{}, jobs: make(chan func(), 256), views: map[*session]bool{}, tabs: map[int]*tab{}, grants: map[string]grant{}, input: newInjector(newInputBackend()), downloads: downloads}
 	a.set = loadSettings(dataDir)
 	var err error
 	if a.keys, err = a.set.loadKey(); err != nil {
@@ -175,15 +179,25 @@ func (a *app) connectServer() {
 	if s := a.server.Swap(nil); s != nil {
 		s.Stop()
 	}
-	a.online, a.ice = false, nil
+	a.online, a.ice, a.why = false, nil, ""
 	if u := a.serverURL(); u != "" {
 		var t *serverTransport
-		t = newServerTransport(u, a.id, a.hub.Receive, func(on bool, ice []any) {
+		t = newServerTransport(u, a.id, a.hub.Receive, func(on bool, ice []any, f *failure) {
 			a.post(func() {
 				if a.server.Load() == t {
-					a.online, a.ice = on, ice
+					a.online, a.ice, a.why = on, ice, ""
+					if f != nil {
+						a.why = f.Why
+					}
 					a.refresh()
 				}
+			})
+		}, func(id string) {
+			a.post(func() {
+				if len(a.absent) > 100 {
+					clear(a.absent)
+				}
+				a.absent[id] = time.Now()
 			})
 		})
 		a.server.Store(t)
@@ -229,7 +243,7 @@ func (a *app) deviceName() string {
 
 func (a *app) state() map[string]any {
 	return map[string]any{
-		"id": a.id, "online": a.online, "configured": a.serverURL() != "", "name": a.deviceName(),
+		"id": a.id, "online": a.online, "why": a.why, "configured": a.serverURL() != "", "name": a.deviceName(),
 		"hasPassword": a.set.PasswordHash != "", "perms": a.set.Perms,
 		"autostart": a.set.Autostart, "view": a.set.View, "keepAwake": a.set.KeepAwake,
 		"system": systemState(), "recents": a.set.Recents, "server": a.set.Server, "version": version,
@@ -284,6 +298,10 @@ func (a *app) open(s *session, o windowOptions) {
 }
 
 func (a *app) cleanup(s *session) {
+	if s.relay != nil {
+		s.relay.close()
+		s.relay = nil
+	}
 	s.closeTunnels()
 	if s.clipOn {
 		s.clipOn = false
@@ -439,6 +457,9 @@ func (a *app) onConnect(l *link, m message, checking *bool) {
 		return
 	}
 	s := &session{link: l, peerID: l.peerID, version: clip(m.str("version"), 20), name: clip(m.str("name"), 60), mode: m.str("mode"), perms: a.set.Perms}
+	if m["relay"] == true {
+		s.relayToken = randomHex(24)
+	}
 	if !modes[s.mode] {
 		s.mode = "control"
 	}
@@ -529,7 +550,7 @@ func (a *app) accept(s *session) {
 		s.timer.Stop()
 	}
 	askWin := s.win
-	h := &session{kind: "host", link: s.link, peerID: s.peerID, name: s.name, version: s.version, mode: s.mode, perms: s.perms, accepted: true, byPerson: s.byPerson,
+	h := &session{kind: "host", link: s.link, peerID: s.peerID, name: s.name, version: s.version, mode: s.mode, perms: s.perms, accepted: true, byPerson: s.byPerson, relayToken: s.relayToken,
 		input: newInjector(a.input.backend), focused: time.Now()}
 	s.accepted = true
 	a.arrive(h)
@@ -539,7 +560,7 @@ func (a *app) accept(s *session) {
 	title := "الجهاز " + s.peerID + " متصل بك"
 	// Always visible while someone is connected; closing it ends the session.
 	a.open(h, windowOptions{File: "host.html", Title: title, Width: 370, Height: 600, Corner: h.slot, OnTop: true, OnClosed: func() { h.link.Close("ended") }})
-	h.link.Send(message{"type": "status", "status": "accepted", "name": a.deviceName(), "perms": h.perms, "version": version, "macs": adapters()})
+	h.link.Send(message{"type": "status", "status": "accepted", "name": a.deviceName(), "perms": h.perms, "version": version, "macs": adapters(), "relay": h.relayToken})
 	a.beginVisit(h, true)
 	if h.mode == "control" {
 		go a.watchCursor(h)
@@ -633,7 +654,7 @@ func (a *app) nameOf(peerID string) string {
 
 func (a *app) dial(s *session, password string) {
 	send := func() {
-		m := message{"type": "connect", "name": a.deviceName(), "mode": s.mode, "version": version}
+		m := message{"type": "connect", "name": a.deviceName(), "mode": s.mode, "version": version, "relay": true}
 		if password != "" {
 			m["password"] = password
 		}
@@ -659,6 +680,9 @@ func (a *app) dial(s *session, password string) {
 	l.onMessage = func(m message) {
 		if m.str("type") == "status" && m.str("status") == "accepted" {
 			s.accepted = true
+			if t := m.str("relay"); reRelay.MatchString(t) {
+				s.relayToken = t
+			}
 			list := []recent{{ID: s.peerID, Name: clip(m.str("name"), 60)}}
 			if macs, ok := m["macs"].([]any); ok {
 				for _, v := range macs {
@@ -691,6 +715,13 @@ func (a *app) dial(s *session, password string) {
 		if reason == "switch" && s.win != nil {
 			s.win.Close()
 			return
+		}
+		if reason == "offline" { // nobody answered; say what is known about it
+			if a.serverURL() != "" && !a.online {
+				reason = "noserver"
+			} else if time.Since(a.absent[s.peerID]) < 20*time.Second {
+				reason = "absent"
+			}
 		}
 		s.push("signal", message{"type": "closed", "reason": reason})
 	}
@@ -950,6 +981,15 @@ func init() {
 			}
 			return nil, nil
 		}},
+		"session:relay": {"host view screen", func(a *app, s *session, x args) (any, error) {
+			if s.kind == "screen" {
+				return a.relayFor(s.parent, 1)
+			}
+			var ch byte
+			x.get(0, &ch)
+			return a.relayFor(s, min(ch, 1))
+		}},
+		"main:retry":   {"main", func(a *app, s *session, x args) (any, error) { a.connectServer(); return nil, nil }},
 		"session:dial": {"view", func(a *app, s *session, x args) (any, error) { a.dial(s, x.str(0)); return nil, nil }},
 		"session:end":  {"host view", func(a *app, s *session, x args) (any, error) { s.win.Close(); return nil, nil }},
 		"tab:close": {"main", func(a *app, s *session, x args) (any, error) {

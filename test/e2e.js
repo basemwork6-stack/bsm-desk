@@ -25,7 +25,7 @@ const until = async (what, fn, ms = 15000) => {
 };
 const step = (t) => console.log(`ok  ${t}`);
 
-async function machine(name, display, owner, phone) {
+async function machine(name, display, owner, phone, net) {
   procs.push(spawn('Xvfb', [display, '-screen', '0', '1280x800x24'], { stdio: 'ignore' }));
   await sleep(600);
   const shape = path.join(root, `${name}-cursor`);
@@ -41,8 +41,11 @@ async function machine(name, display, owner, phone) {
   fs.mkdirSync(dir);
   fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ name, server: SERVER, perms: { control: true, clipboard: true, files: true, lock: !!process.env.LOCK } }));
   if (owner) { fs.mkdirSync(path.join(root, name), { recursive: true }); fs.copyFileSync(process.env.OWNER_KEY, path.join(root, name, 'BSM-Desk-license.key')); }
+  // net is a network namespace: a network of its own
+  let exe = process.env.CHROME;
+  if (net) { exe = path.join(bin, 'chrome'); fs.writeFileSync(exe, `#!/bin/sh\nexec ip netns exec ${net} ${process.env.CHROME} "$@"\n`, { mode: 0o755 }); }
   const browser = await chromium.launch({
-    headless: false, env, executablePath: process.env.CHROME,
+    headless: false, env, executablePath: exe,
     args: ['--no-sandbox', '--auto-select-desktop-capture-source=creen', '--lang=en-US', ...(process.env.REAL_SCREEN ? [] : ['--use-fake-device-for-media-stream']), '--autoplay-policy=no-user-gesture-required',
       '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--disable-features=WebRtcHideLocalIpsWithMdns,CalculateNativeWinOcclusion'],
   });
@@ -51,7 +54,7 @@ async function machine(name, display, owner, phone) {
   const pages = new Map();
   const tell = (m) => child.stdin.write(`${JSON.stringify(m)}\n`);
   const run = (...more) => {
-    child = spawn(process.env.APP, ['-data', dir, ...more], { env, stdio: ['pipe', 'pipe', 'inherit'] });
+    child = spawn(net ? 'ip' : process.env.APP, [...(net ? ['netns', 'exec', net, process.env.APP] : []), '-data', dir, ...more], { env, stdio: ['pipe', 'pipe', 'inherit'] });
     procs.push(child);
     readline.createInterface({ input: child.stdout }).on('line', heard);
   };
@@ -69,6 +72,8 @@ async function machine(name, display, owner, phone) {
     if (m.op === 'open') {
       pages.set(m.id, (async () => {
         const p = await ctx.newPage();
+        // As if the networks allowed nothing direct, for a server that can't be reached from a network made here
+        if (process.env.NO_DIRECT) await p.addInitScript(() => { const add = RTCPeerConnection.prototype.addIceCandidate; RTCPeerConnection.prototype.addIceCandidate = function (c) { return c?.candidate?.includes('typ relay') ? add.call(this, c) : Promise.resolve(); }; });
         p.file = m.file;
         if (!process.env.REAL_SCREEN && !phone) await p.setViewportSize({ width: m.w, height: m.h });
         p.on('close', () => { pages.delete(m.id); tell({ op: 'closed', id: m.id }); });
@@ -110,6 +115,71 @@ async function machine(name, display, owner, phone) {
 const prefs = async (m) => { await m.main.click('#mainmenu'); await m.main.click('[data-tab=prefs]'); };
 const choose = async (v, menu, item) => { await v.click(menu); await v.click(item); };
 const sh = (m, cmd, ...a) => execFileSync(cmd, a, { env: m.env, input: m.input }).toString();
+
+// Two networks with no path between them, only to the server (test/far.sh makes them)
+async function far() {
+  const [A, B] = await Promise.all([machine('A', `:${D}`, false, false, 'bsm-a'), machine('B', `:${D + 1}`, false, false, 'bsm-b')]);
+  // The server answers, the other network doesn't
+  const reach = (url) => { try { execFileSync('ip', ['netns', 'exec', 'bsm-a', 'curl', '-s', '-m', '3', '--noproxy', '*', url], { stdio: 'ignore' }); return 0; } catch (e) { return e.status; } };
+  const listener = spawn('ip', ['netns', 'exec', 'bsm-b', 'python3', '-m', 'http.server', '8123'], { stdio: 'ignore' });
+  procs.push(listener);
+  await sleep(1000);
+  execFileSync('ip', ['netns', 'exec', 'bsm-b', 'curl', '-s', '-m', '3', '--noproxy', '*', 'http://10.78.2.2:8123/'], { stdio: 'ignore' });
+  assert.equal(reach(SERVER.replace('ws', 'http')), 0);
+  assert.notEqual(reach('http://10.78.2.2:8123/'), 0);
+  const open = async (id) => {
+    if (await A.main.isVisible('#hometab')) await A.main.click('#hometab');
+    await A.main.fill('#peer', id);
+    await A.main.click('#go');
+    return A.page('view.html');
+  };
+  const kind = (v) => v.evaluate(async () => { const all = await peer.pc.getStats(); const t = [...all.values()].find((r) => r.type === 'transport'); return all.get(all.get(t.selectedCandidatePairId).remoteCandidateId).candidateType; });
+  let v = await open(B.id);
+  const start = Date.now();
+  await (await B.page('ask.html')).click('#yes:enabled');
+  await v.waitForFunction(() => document.getElementById('over').hidden && document.getElementById('video').videoWidth > 0);
+  console.log(`connected in ${((Date.now() - start) / 1000).toFixed(1)} s, by ${await kind(v)}`);
+  assert.equal(await kind(v), 'relay');
+  step('a session without a direct path');
+  await v.evaluate(() => peer.send({ k: 'm', x: 0.25, y: 0.5 }));
+  await until('mouse', () => /x:3(19|20) y:(399|400)/.test(sh(B, 'xdotool', 'getmouselocation')), 5000);
+  const data = require('crypto').randomBytes(12e6);
+  const t0 = Date.now();
+  await v.setInputFiles('#files', { name: 'far.bin', mimeType: 'text/plain', buffer: data });
+  await until('file', () => { try { return fs.readFileSync(path.join(B.inbox, 'far.bin')).equals(data); } catch { return false; } }, 90000);
+  console.log(`12 MB in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+  await v.evaluate(() => peer.send({ k: 'screen', n: 2 }));
+  await v.waitForFunction(() => screens.n === 2 && scr?.connectionState === 'connected', null, { timeout: 20000 });
+  step('mouse, a file and a further screen through the server');
+
+  // The way to the server breaks for a moment
+  execFileSync('ip', ['netns', 'exec', 'bsm-b', 'ip', 'link', 'set', 'eth0', 'down']);
+  await sleep(4000);
+  execFileSync('ip', ['netns', 'exec', 'bsm-b', 'ip', 'link', 'set', 'eth0', 'up']);
+  execFileSync('ip', ['netns', 'exec', 'bsm-b', 'ip', 'route', 'replace', 'default', 'via', '10.78.2.1']);
+  await sleep(1000);
+  await v.evaluate(() => peer.send({ k: 'm', x: 0.75, y: 0.5 }));
+  await until('mouse again', () => { const x = sh(B, 'xdotool', 'getmouselocation').match(/x:(\d+)/)[1]; return x !== '320'; }, 60000);
+  step('goes on after a short break');
+  await v.click('#end');
+  await until('ended', async () => await A.count() === 1 && await B.count() === 1);
+
+  v = await open('999999999');
+  await v.waitForFunction(() => document.getElementById('title').textContent.includes('غير متصل الآن'), null, { timeout: 15000 });
+  await A.main.screenshot({ path: `${shots}/far-absent.png` });
+  await v.click('#cancel');
+  execFileSync('ip', ['netns', 'exec', 'bsm-a', 'ip', 'link', 'set', 'eth0', 'down']);
+  await A.main.waitForSelector('#noserver:visible', { timeout: 90000 });
+  await A.main.click('#hometab');
+  await A.main.screenshot({ path: `${shots}/far-why.png` });
+  execFileSync('ip', ['netns', 'exec', 'bsm-a', 'ip', 'link', 'set', 'eth0', 'up']);
+  execFileSync('ip', ['netns', 'exec', 'bsm-a', 'ip', 'route', 'replace', 'default', 'via', '10.78.1.1']);
+  await A.main.click('#retry');
+  await A.main.waitForFunction(() => document.getElementById('status').textContent === 'متصل بالإنترنت', null, { timeout: 20000 });
+  assert.equal(await A.main.isVisible('#noserver'), false);
+  step('the reason is shown, and it comes back');
+  console.log('ALL PASSED');
+}
 
 // Two devices in one at the same time, and one device in two, without a licence
 async function several() {
@@ -1201,6 +1271,7 @@ async function phone() {
 
 (async () => {
   if (PART === '10') { await phoneTabs(); return; }
+  if (PART === '12') { await far(); return; }
   if (PART === '9') { await several(); return; }
   if (PART === '8') { await entry(); return; }
   if (PART === '6') { await actions(); return; }

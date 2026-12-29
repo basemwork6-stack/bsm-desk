@@ -295,15 +295,27 @@ desk.on('printer-show', () => {
   $('addprinter').focus();
 });
 
+// Why devices on other networks can't reach this one, and what to do about it
+const WHY = {
+  internet: 'لا يوجد إنترنت على هذا الجهاز الآن. يعود الاتصال وحده عندما يعود الإنترنت.',
+  clock: 'تاريخ هذا الجهاز أو ساعته غير صحيح، فيرفض الاتصال الآمن. اضبط الوقت تلقائيًا من إعدادات الجهاز.',
+  filter: 'برنامج حماية أو الشبكة نفسها يعترض الاتصال الآمن بخادم الأرقام. اسمح لبرنامج BSM Desk في برنامج الحماية، أو جرّب شبكة أخرى مثل نقطة اتصال الجوال.',
+  proxy: 'تطلب هذه الشبكة اسم مستخدم وكلمة مرور للخروج إلى الإنترنت (بروكسي)، ولا يدعم البرنامج ذلك. جرّب شبكة أخرى مثل نقطة اتصال الجوال.',
+  server: 'وصل الجهاز إلى خادم الأرقام لكنه لم يقبل الاتصال الآن. سيحاول البرنامج من جديد وحده.',
+  blocked: 'الإنترنت يعمل، لكن هذه الشبكة أو جدار الحماية يمنع الوصول إلى خادم الأرقام. جرّب شبكة أخرى مثل نقطة اتصال الجوال، أو شغّل VPN على هذا الجهاز.',
+};
+
 function render(s) {
   const first = !st;
   st = s;
   $('myid').textContent = pretty(s.id);
-  $('status').textContent = s.online ? 'متصل بالإنترنت' : s.configured ? 'لا يوجد إنترنت، الشبكة المحلية فقط' : 'جاهز على الشبكة المحلية';
+  $('status').textContent = s.online ? 'متصل بالإنترنت' : s.configured ? 'غير متصل بخادم الأرقام، الشبكة المحلية فقط' : 'جاهز على الشبكة المحلية';
   const good = s.online || !s.configured;
   $('status').classList.toggle('on', good);
   $('ready').textContent = good ? 'جاهز' : 'الشبكة المحلية فقط';
   $('ready').parentElement.classList.toggle('on', good);
+  $('noserver').hidden = good || !s.why;
+  $('whytext').textContent = WHY[s.why] || '';
   $('norecent').hidden = s.recents.length > 0;
   if (!editing) $('recents').replaceChildren(...s.recents.map(tile));
   $('myname').textContent = s.name;
@@ -362,6 +374,7 @@ $('install').addEventListener('click', async () => {
   $('install').disabled = false;
 });
 for (const id of ['printer', 'addprinter']) $(id).addEventListener('click', () => desk.call('main:printer'));
+$('retry').addEventListener('click', () => { $('whytext').textContent = 'جارٍ الاتصال بخادم الأرقام…'; desk.call('main:retry'); });
 $('admin').addEventListener('click', () => desk.call('main:admin'));
 window.addEventListener('focus', () => desk.call('main:state').then(render));
 $('folder').addEventListener('click', () => desk.call('main:folder'));

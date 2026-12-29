@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"log"
 	"net"
 	"net/url"
 	"sync"
@@ -15,29 +16,35 @@ import (
 type serverTransport struct {
 	url, id string
 	onMsg   func(wireMsg)
-	onState func(online bool, ice []any)
+	onState func(online bool, ice []any, f *failure)
+	absent  func(id string) // the server knows no such device now
 	cancel  context.CancelFunc
 	mu      sync.Mutex
 	conn    *websocket.Conn
 }
 
-func newServerTransport(url, id string, onMsg func(wireMsg), onState func(bool, []any)) *serverTransport {
+func newServerTransport(url, id string, onMsg func(wireMsg), onState func(bool, []any, *failure), absent func(string)) *serverTransport {
 	ctx, cancel := context.WithCancel(context.Background())
-	t := &serverTransport{url: url, id: id, onMsg: onMsg, onState: onState, cancel: cancel}
+	t := &serverTransport{url: url, id: id, onMsg: onMsg, onState: onState, absent: absent, cancel: cancel}
 	go t.run(ctx)
 	return t
 }
 
 func (t *serverTransport) run(ctx context.Context) {
-	delay := time.Second
+	delay, last := time.Second, ""
 	for ctx.Err() == nil {
-		if t.session(ctx) {
+		welcomed, f := t.session(ctx)
+		if welcomed {
 			delay = time.Second
 		}
 		if ctx.Err() != nil {
 			return
 		}
-		t.onState(false, nil)
+		if f != nil && f.Why+f.Detail != last {
+			last = f.Why + f.Detail
+			log.Printf("server not reached (%s):\n%s", f.Why, f.Detail)
+		}
+		t.onState(false, nil, f)
 		select {
 		case <-time.After(delay):
 		case <-ctx.Done():
@@ -47,14 +54,12 @@ func (t *serverTransport) run(ctx context.Context) {
 }
 
 // session reports whether the server accepted this device before the connection ended.
-func (t *serverTransport) session(ctx context.Context) (welcomed bool) {
+func (t *serverTransport) session(ctx context.Context) (welcomed bool, f *failure) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	dctx, dcancel := context.WithTimeout(ctx, 12*time.Second)
-	c, _, err := websocket.Dial(dctx, t.address(), nil)
-	dcancel()
-	if err != nil {
-		return false
+	c, f := dialServer(ctx, t.address())
+	if c == nil {
+		return false, f
 	}
 	defer c.CloseNow()
 	c.SetReadLimit(256 << 10)
@@ -84,6 +89,7 @@ func (t *serverTransport) session(ctx context.Context) (welcomed bool) {
 			Op  string  `json:"op"`
 			Ice []any   `json:"ice"`
 			Msg wireMsg `json:"msg"`
+			To  string  `json:"to"`
 		}
 		if json.Unmarshal(data, &in) != nil {
 			continue
@@ -94,9 +100,11 @@ func (t *serverTransport) session(ctx context.Context) (welcomed bool) {
 			t.mu.Lock()
 			t.conn = c
 			t.mu.Unlock()
-			t.onState(true, in.Ice)
+			t.onState(true, in.Ice, nil)
 		case "msg":
 			go t.onMsg(in.Msg)
+		case "absent":
+			t.absent(in.To)
 		}
 	}
 }
