@@ -16,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 )
 
 func fatal(err error) { log.Fatal(err) }
@@ -66,6 +68,9 @@ func shellTooltip(string) {}
 
 func runShell(dir string, hidden, replace bool, resume string) {
 	phone = os.Getenv("BSM_PHONE") != ""
+	if phone {
+		asPhone()
+	}
 	var err error
 	if theApp, err = newApp(dir, os.Getenv("BSM_DOWNLOADS")); err != nil {
 		fatal(err)
@@ -95,6 +100,46 @@ func runShell(dir string, hidden, replace bool, resume string) {
 	}
 }
 
+// asPhone plays the phone's own side: a file named .noshare says no to showing
+// the screen, and one named .notouch means that touching is not turned on.
+func asPhone() {
+	has := func(what string) bool { _, err := os.Stat(os.Getenv("BSM_CURSOR") + what); return err == nil }
+	var on atomic.Bool
+	touchReady = func() bool { return !has(".notouch") }
+	phoneNav = func(where string) { note("nav-" + where) }
+	phoneOpen = func(what string) {
+		if what == "touch" {
+			os.Remove(os.Getenv("BSM_CURSOR") + ".notouch")
+			theApp.post(theApp.phoneChanged)
+		}
+	}
+	shareScreen = func(start bool) {
+		if on.Swap(start) == start {
+			return
+		}
+		if start && has(".noshare") {
+			on.Store(false)
+			theApp.post(func() { theApp.screenShared(false) })
+			return
+		}
+		go func() {
+			told := false
+			for on.Load() {
+				if theScreen.wanted() {
+					if data, err := exec.Command("import", "-window", "root", "-quality", "80", "jpeg:-").Output(); err == nil && on.Load() {
+						theScreen.put(data)
+						if !told {
+							told = true
+							theApp.post(func() { theApp.screenShared(true) })
+						}
+					}
+				}
+				time.Sleep(100 * time.Millisecond)
+			}
+		}()
+	}
+}
+
 func seal(b []byte) ([]byte, error)   { return b, nil }
 func unseal(b []byte) ([]byte, error) { return b, nil }
 func elevated() bool                  { return false }
@@ -106,7 +151,7 @@ func printerSetup(string)             {}
 func uninstall(string)                {}
 func trayTitle(string) string         { return "" }
 func askPrinter(string) string        { return "" }
-func systemState() map[string]any     { return map[string]any{"phone": phone} }
+func systemState() map[string]any     { return map[string]any{"phone": phone, "touch": touchReady()} }
 func setAutostart(bool) error         { return nil }
 func lockInput(func()) bool {
 	return os.WriteFile(os.Getenv("BSM_CURSOR")+".lock", nil, 0o600) == nil

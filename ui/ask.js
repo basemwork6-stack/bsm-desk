@@ -14,6 +14,7 @@ desk.call('ask:info').then((i) => {
   $('id').textContent = i.peerId.replace(/(\d{3})(?=\d)/g, '$1 ');
   $('name').textContent = i.name ? `الاسم الذي أرسله: ${i.name}` : '';
   if (desk.phone || i.mode !== 'control' && i.mode !== 'files') document.querySelector('[data-perm=browse]').parentElement.hidden = true;
+  if (desk.phone) for (const p of ['sound', 'restart', 'lock', 'tunnel']) document.querySelector(`[data-perm=${p}]`).parentElement.hidden = true;
   for (const b of boxes) b.checked = i.perms[b.dataset.perm];
   let left = i.seconds;
   const tick = () => { $('left').textContent = `(${left--})`; };

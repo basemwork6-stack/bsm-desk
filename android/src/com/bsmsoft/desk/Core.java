@@ -6,4 +6,8 @@ final class Core {
     static native void start(byte[] config);
     static native byte[] next();
     static native void post(byte[] message);
+    /** A new picture of the screen, a JPEG. */
+    static native void picture(byte[] jpeg);
+    /** Whether the last picture was taken, so that none is made in vain. */
+    static native boolean wanted();
 }

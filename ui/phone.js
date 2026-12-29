@@ -6,7 +6,10 @@ if (desk.phone) (() => {
   root.classList.add('phone');
   if (document.body.classList.contains('main')) home();
   else if (document.body.classList.contains('view')) viewer();
-  else window.phoneBack = () => true; // a request or a visitor: decided with its own buttons
+  else {
+    window.phoneBack = () => false; // the app goes to the back; what is open here stays
+    if (document.getElementById('ctlrow')) visitor(); else request();
+  }
 
   function home() {
     // Back: first what is open on top, then home, and then out of the app
@@ -16,7 +19,89 @@ if (desk.phone) (() => {
       if (page !== 'home') { tab('home'); return true; }
       return false;
     };
-    $('about').textContent = 'أعطِ هذا الرقم لمن يريد إرسال ملفات إليك أو مكالمتك. يجب أن يكون التطبيق مفتوحًا، ولن يدخل أحد قبل أن توافق.';
+    $('about').textContent = 'أعطِ هذا الرقم لمن تريد أن يرى شاشة هذا الجوال أو يرسل إليك ملفات. لن يدخل أحد قبل أن توافق.';
+
+    // What this phone needs once, to be seen and touched from another device
+    const card = part('section', 'panel phonecard');
+    card.append(part('h2', '', 'السماح لجهاز آخر بالدخول'));
+    const reach = part('label', 'check');
+    const box = part('input');
+    box.type = 'checkbox';
+    box.id = 'reachable';
+    box.addEventListener('change', () => desk.call('main:set', { reachable: box.checked }));
+    reach.append(box, part('span', '', 'استقبال الطلبات والتطبيق مغلق أو في الخلفية'));
+    const touch = allowRow('touch');
+    const saver = part('div', 'allow');
+    const more = part('button', '', 'السماح');
+    more.addEventListener('click', () => desk.call('phone:open', 'saver'));
+    saver.append(part('p', '', 'قد يوقف توفير البطارية استقبال الطلبات والشاشة مطفأة.'), more);
+    card.append(reach, touch.row, saver);
+    document.querySelector('.two').after(card);
+    window.onState = (s) => { box.checked = s.reachable; touch.show(s.system.touch); saver.hidden = !s.system.saver || !s.reachable; };
+    if (st) window.onState(st);
+  }
+
+  function part(tag, cls, text) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text) e.textContent = text;
+    if (tag === 'button') e.type = 'button';
+    return e;
+  }
+
+  // Touching this phone from another device is turned on once, in Android's settings
+  function allowRow(id) {
+    const row = part('div', 'allow');
+    const words = part('p');
+    const go = part('button', '', 'تفعيل اللمس');
+    go.id = `${id}go`;
+    const how = part('div', 'allowhow');
+    how.id = `${id}how`;
+    how.hidden = true;
+    const steps = part('ol');
+    steps.append(...['في الصفحة التي ستُفتح اختر «BSM Desk»، وقد تجده داخل «التطبيقات المثبتة» أو «الخدمات التي تم تنزيلها».', 'شغّل المفتاح ثم وافق.', 'إن ظهرت رسالة «إعداد مقيّد» فاضغط «معلومات التطبيق» هنا، ثم النقاط الثلاث أعلى الصفحة، ثم «السماح بالإعدادات المقيّدة»، وأعد المحاولة.'].map((t) => part('li', '', t)));
+    const [open, about] = [part('button', 'primary', 'فتح الإعدادات'), part('button', '', 'معلومات التطبيق')];
+    open.addEventListener('click', () => desk.call('phone:open', 'touch'));
+    about.addEventListener('click', () => desk.call('phone:open', 'app'));
+    const both = part('div', 'row');
+    both.append(open, about);
+    how.append(steps, both);
+    go.addEventListener('click', () => { how.hidden = !how.hidden; });
+    row.append(words, go, how);
+    return { row, show: (on) => { words.textContent = on ? '✓ اللمس مفعّل: يستطيع من توافق عليه أن يتحكم بهذا الجوال.' : 'اللمس غير مفعّل: يرى الجهاز الآخر الشاشة فقط ولا يتحكم بها.'; go.hidden = on; if (on) how.hidden = true; } };
+  }
+
+  function request() {
+    desk.call('ask:info').then(async (i) => {
+      document.querySelector('[data-perm=control]').nextElementSibling.textContent = 'التحكم بالجوال باللمس والكتابة';
+      if (i.mode !== 'control') return;
+      const { touch } = await desk.call('phone:state');
+      const p = part('p', 'notice', `بعد الموافقة يسألك أندرويد عن عرض الشاشة. اختر «الشاشة بأكملها» ثم ابدأ.${touch ? '' : ' واللمس غير مفعّل بعد على هذا الجوال، فسيرى الجهاز الآخر شاشتك فقط إلى أن تفعّله.'}`);
+      p.id = 'phonenote';
+      document.querySelector('.askperms').before(p);
+    });
+  }
+
+  function visitor() {
+    $('swap').hidden = true;
+    const box = part('div', 'phonerows');
+    const share = part('div', 'allow');
+    const words = part('p');
+    const again = part('button', 'primary', 'عرض شاشتي');
+    again.id = 'share';
+    again.addEventListener('click', () => sharePhone());
+    share.append(words, again);
+    const touch = allowRow('touch');
+    box.append(share, touch.row);
+    $('ctlrow').after(box);
+    phoneRows = () => {
+      box.hidden = mode !== 'control';
+      again.hidden = sharing === 'on' || sharing === 'asking';
+      words.textContent = { on: '✓ شاشتك معروضة الآن على الجهاز الآخر. يمكنك فتح أي تطبيق، وتستمر الجلسة.', asking: 'اختر «الشاشة بأكملها» في سؤال أندرويد.' }[sharing] || 'شاشتك غير معروضة على الجهاز الآخر.';
+      touch.show(!!device?.touch);
+      showPerms();
+    };
+    phoneRows();
   }
 
   function viewer() {
@@ -73,6 +158,14 @@ if (desk.phone) (() => {
     const help = choice('شرح', 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM9.5 9.500a2.5 2.5 0 1 1 3.5 2.300c-.7.3-1 .8-1 1.700M12 16.500h.01', 'طريقة الاستخدام');
     const hide = choice('إخفاء', 'm6 9 6 6 6-6', 'إخفاء هذا الشريط');
     dock.append(typing, board, buttons, touch, whole, help, hide);
+    // Buttons of the other phone, in place of those that only a computer needs
+    const nav = [['رجوع', 'back', 'M17 5 7 12l10 7z', 'رجوع في الجوال الآخر'], ['الرئيسية', 'home', 'M12 5a7 7 0 1 0 0 14 7 7 0 0 0 0-14z', 'الشاشة الرئيسية للجوال الآخر'], ['التطبيقات', 'recents', 'M6 6h12v12H6z', 'التطبيقات المفتوحة في الجوال الآخر']].map(([name, where, d, label]) => {
+      const b = choice(name, d, label);
+      b.addEventListener('click', () => { if (can()) send({ k: 'nav', n: where }); });
+      b.hidden = true;
+      return b;
+    });
+    dock.prepend(...nav);
     const back = make('button', 'dockback', '', 'إظهار لوحة المفاتيح والأزرار');
     back.append(draw1('M2.5 6h19v12h-19zM6 10h.01M9 10h.01M12 10h.01M15 10h.01M18 10h.01M7 14h10'));
     back.hidden = true;
@@ -117,7 +210,11 @@ if (desk.phone) (() => {
     function setMouse(on, keep = true) {
       mouse = on;
       touch.lastChild.textContent = on ? 'مؤشر' : 'لمس';
-      tips.replaceChildren(...(on ? [
+      tips.replaceChildren(...(toPhone ? [
+        'المس الشاشة كأن الجوال الآخر في يدك: لمسة، وضغط مطوّل، وسحب بإصبع واحد.',
+        'قرّب أو أبعد إصبعين للتكبير هنا، وحرّكهما معًا لتحريك الصورة المكبّرة.',
+        'أزرار الرجوع والرئيسية والتطبيقات في الشريط أسفل الشاشة.',
+      ] : on ? [
         'حرّك إصبعك ليتحرك مؤشر الماوس، والمس لمسة للنقر.',
         'إصبعان: لمسة للنقر الأيمن، وتحريك للتمرير، وتقريب أو إبعاد للتكبير.',
         'للسحب: اضغط مطولًا ثم حرّك.',
@@ -228,6 +325,13 @@ if (desk.phone) (() => {
     // Another finger may be holding a mouse button below the picture
     const on = (e) => [...e.touches].filter((t) => area.contains(t.target) && !back.contains(t.target));
 
+    function land(f) {
+      if (f.down || f.closing || !can() || !aim({ clientX: f.x0, clientY: f.y0 })) return;
+      f.down = true;
+      point();
+      button(0, 1);
+    }
+
     area.addEventListener('touchstart', (e) => {
       if (e.target.closest('.palette') || drawing) return;
       e.preventDefault();
@@ -236,7 +340,11 @@ if (desk.phone) (() => {
       menu('');
       const fingers = on(e);
       tips.hidden = true;
-      if (fingers.length === 1) {
+      if (fingers.length === 1 && toPhone) { // the finger is there what it is here
+        const t = fingers[0];
+        const me = g = { direct: true, n: 1, t: Date.now(), x0: t.clientX, y0: t.clientY, closing };
+        g.hold = setTimeout(() => { if (g === me) land(me); }, 180); // before that a second finger may come, to zoom
+      } else if (fingers.length === 1) {
         const t = fingers[0];
         // The black room around the picture is always a touchpad
         g = { x0: t.clientX, y0: t.clientY, x: t.clientX, y: t.clientY, t: Date.now(), n: 1, pad: mouse || !onPicture(t), closing };
@@ -244,7 +352,7 @@ if (desk.phone) (() => {
         g.hold = setTimeout(() => { if (g === me && can() && !pressed.size && (me.pad || aim(t))) { me.held = true; if (!me.pad) point(); buzz(); } }, 450);
       } else if (g && fingers.length === 2) {
         clearTimeout(g.hold);
-        if (g.drag) { button(0, 0); g.drag = false; }
+        if (g.drag || g.down) { button(0, 0); g.drag = g.down = false; }
         const m = mid(fingers);
         g = { n: 2, t: g.t, first: g, d0: apart(fingers), d: apart(fingers), x0: m.clientX, y0: m.clientY, x: m.clientX, y: m.clientY, late: g.moved || g.held, pad: g.pad, closing: g.closing };
       }
@@ -268,11 +376,18 @@ if (desk.phone) (() => {
           const a = area.getBoundingClientRect();
           z.x += dx; z.y += dy;
           zoom(z.s * (d / g.d), m.clientX - a.left, m.clientY - a.top);
-        } else if (g.kind === 'scroll' && can()) scroll(dx, dy);
+        } else if (g.kind === 'scroll' && toPhone && z.s > 1) { z.x += dx; z.y += dy; place(); }
+        else if (g.kind === 'scroll' && can()) scroll(dx, dy);
         Object.assign(g, { x: m.clientX, y: m.clientY, d });
         return;
       }
       const t = fingers[0];
+      if (g.direct) {
+        if (!g.moved && Math.hypot(t.clientX - g.x0, t.clientY - g.y0) < 9) return;
+        if (!g.moved) { g.moved = true; clearTimeout(g.hold); land(g); }
+        if (g.down) { aim(t); move(); }
+        return;
+      }
       const [dx, dy] = [t.clientX - g.x, t.clientY - g.y];
       if (!g.moved) {
         if (Math.hypot(t.clientX - g.x0, t.clientY - g.y0) < 9) return;
@@ -296,10 +411,15 @@ if (desk.phone) (() => {
       const was = g;
       g = null;
       clearTimeout(was.hold);
+      if (was.direct) {
+        if (e.type !== 'touchcancel' && !was.moved) land(was);
+        if (was.down) { point(); button(0, 0); }
+        return;
+      }
       if (was.drag) { point(); button(0, 0); return; }
       if (!can() || e.type === 'touchcancel' || pressed.size) return;
       if (was.n === 2) {
-        if (!was.kind && !was.late && Date.now() - was.t < 400 && !was.closing && (was.pad || aim({ clientX: was.first.x0, clientY: was.first.y0 }))) click(2);
+        if (!toPhone && !was.kind && !was.late && Date.now() - was.t < 400 && !was.closing && (was.pad || aim({ clientX: was.first.x0, clientY: was.first.y0 }))) click(2);
         return;
       }
       if (was.moved || was.closing) return;
@@ -451,7 +571,10 @@ if (desk.phone) (() => {
       peer.addEventListener('ctl', ({ detail: m }) => {
         if (m.k !== 'info') return;
         setLive(m.text === true);
-        for (const b of [typing, board, buttons, touch]) b.disabled = !perms.control;
+        for (const b of [typing, board, buttons, touch, ...nav]) b.disabled = !perms.control;
+        for (const b of nav) b.hidden = !toPhone;
+        for (const b of [board, buttons, touch]) b.hidden = toPhone;
+        if (toPhone) setMouse(false, false);
         if (!perms.control) closePanels();
       });
       peer.addEventListener('open', () => {

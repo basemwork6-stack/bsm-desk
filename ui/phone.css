@@ -120,3 +120,13 @@
 .phone .view .stage:has(.files2:not([hidden])) .side { position:static; width:auto; height:38%; border-radius:0; }
 .phone .stage:has(.files2:not([hidden])) ~ *,.phone .stage:has(.files2:not([hidden])) .dockback { display:none; }
 .phone .stage:has(.files2:not([hidden])) :is(#callbar,#pick,#print) { display:none; }
+
+/* this phone is seen and touched from another device */
+.phonecard { margin-top:12px; display:grid; gap:10px; }
+.phonecard h2 { margin:0; }
+.allow { display:flex; flex-wrap:wrap; align-items:center; gap:8px 10px; padding-top:10px; border-top:1px solid var(--line); }
+.allow > p { flex:1 1 180px; margin:0; font-size:14px; }
+.allowhow { flex:1 1 100%; font-size:14px; }
+.allowhow ol { margin:0 0 10px; padding-inline-start:20px; display:grid; gap:6px; }
+.phonerows { display:grid; gap:10px; margin-bottom:10px; }
+.phone .phonebar { display:none; } /* these are in the row below the picture */

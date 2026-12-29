@@ -75,6 +75,10 @@ func startWeb(a *app) (*webServer, error) {
 			a.serveBus(rw, r, v.(*session))
 			return
 		}
+		if rest == "picture" {
+			a.servePicture(rw, r, v.(*session))
+			return
+		}
 		if rest == "give" {
 			a.serveGiven(rw, r, v.(*session))
 			return

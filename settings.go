@@ -35,6 +35,7 @@ type settings struct {
 	Perms         perms     `json:"perms"`
 	Autostart     bool      `json:"autostart"`
 	KeepAwake     bool      `json:"keepAwake"`
+	Reachable     *bool     `json:"reachable,omitempty"` // the phone app takes requests when it is not in front; nil is yes
 	Recents       []recent  `json:"recents"`
 	Server        string    `json:"server"`
 	View          string    `json:"view"` // how recent sessions are shown

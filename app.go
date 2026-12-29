@@ -21,7 +21,7 @@ import (
 )
 
 const (
-	version    = "2.11.1"
+	version    = "2.12.0"
 	askTimeout = 60 * time.Second
 	maxClip    = 60000
 
@@ -54,6 +54,7 @@ type windowOptions struct {
 	OnHide        func()
 	KeepOnClose   bool // closing only hides it
 	URL           string
+	From          string // who is asking, for a phone's notification
 	OnClosed      func()
 }
 
@@ -108,6 +109,7 @@ type app struct {
 	keys      *keyPair
 	ownerKey  ed25519.PrivateKey
 	id        string
+	sharing   bool // the phone shows its screen to its guests
 	hub       *hub
 	lan       *lanTransport
 	server    atomic.Pointer[serverTransport]
@@ -245,7 +247,7 @@ func (a *app) state() map[string]any {
 	return map[string]any{
 		"id": a.id, "online": a.online, "why": a.why, "configured": a.serverURL() != "", "name": a.deviceName(),
 		"hasPassword": a.set.PasswordHash != "", "perms": a.set.Perms,
-		"autostart": a.set.Autostart, "view": a.set.View, "keepAwake": a.set.KeepAwake,
+		"autostart": a.set.Autostart, "view": a.set.View, "keepAwake": a.set.KeepAwake, "reachable": a.set.reachable(),
 		"system": systemState(), "recents": a.set.Recents, "server": a.set.Server, "version": version,
 		"license": a.licenseState(), "once": a.once,
 		"book": a.set.Book, "history": a.set.History,
@@ -254,6 +256,7 @@ func (a *app) state() map[string]any {
 
 func (a *app) refresh() {
 	a.updateAwake()
+	a.updateSharing()
 	if a.main != nil {
 		a.main.push("state", a.state())
 	}
@@ -444,8 +447,9 @@ var modes = map[string]bool{"control": true, "voice": true, "video": true, "file
 // within leaves only what this kind of session can use.
 func (p perms) within(mode string) perms {
 	screen := mode == "control"
+	here := screen && !phone // what a phone doesn't have
 	return perms{Control: p.Control && screen, Clipboard: p.Clipboard && screen, Files: p.Files, Commands: p.Commands && mode == "commands",
-		Sound: p.Sound && screen, Record: p.Record && screen, Restart: p.Restart && screen, Lock: p.Lock && p.Control && screen, Camera: p.Camera, Tunnel: p.Tunnel && screen,
+		Sound: p.Sound && here, Record: p.Record && screen, Restart: p.Restart && here, Lock: p.Lock && p.Control && here, Camera: p.Camera, Tunnel: p.Tunnel && here,
 		Browse: p.Browse && p.Files && (screen || mode == "files") && !phone}
 }
 
@@ -463,7 +467,7 @@ func (a *app) onConnect(l *link, m message, checking *bool) {
 	if !modes[s.mode] {
 		s.mode = "control"
 	}
-	if phone && (s.mode == "control" || s.mode == "commands") {
+	if phone && s.mode == "commands" {
 		l.Send(message{"type": "status", "status": "denied", "why": "phone"})
 		return
 	}
@@ -485,7 +489,7 @@ func (a *app) onConnect(l *link, m message, checking *bool) {
 	pw := clip(m.str("password"), 200)
 	if pw == "" {
 		if shown != nil {
-			s.link.Send(message{"type": "status", "status": "waiting", "password": true})
+			s.link.Send(message{"type": "status", "status": "waiting", "password": !phone})
 		} else if a.room(l, true) { // a token or a password that didn't count
 			a.ask(s)
 		} else {
@@ -540,8 +544,8 @@ func (a *app) ask(s *session) {
 		}
 	}
 	s.timer = time.AfterFunc(askTimeout, func() { a.post(decline) })
-	a.open(s, windowOptions{File: "ask.html", Title: "طلب اتصال", Width: 440, Height: 560, Corner: s.slot, OnTop: true, Fixed: true, OnClosed: decline})
-	s.link.Send(message{"type": "status", "status": "waiting", "password": true}) // a password is taken meanwhile
+	a.open(s, windowOptions{File: "ask.html", Title: "طلب اتصال", From: strings.TrimSpace(s.name + " " + s.peerID), Width: 440, Height: 560, Corner: s.slot, OnTop: true, Fixed: true, OnClosed: decline})
+	s.link.Send(message{"type": "status", "status": "waiting", "password": !phone}) // a password is taken meanwhile
 	a.refresh()
 }
 
@@ -913,6 +917,7 @@ func init() {
 				Perms     *perms
 				Autostart *bool
 				KeepAwake *bool
+				Reachable *bool
 				View      *string
 			}
 			x.get(0, &p)
@@ -921,6 +926,10 @@ func init() {
 			}
 			if p.Perms != nil {
 				a.set.Perms = *p.Perms
+			}
+			if p.Reachable != nil {
+				a.set.Reachable = p.Reachable
+				setReachable(*p.Reachable)
 			}
 			if p.KeepAwake != nil {
 				a.set.KeepAwake = *p.KeepAwake
@@ -1007,8 +1016,17 @@ func init() {
 			return nil, nil
 		}},
 		"phone:keyboard": {"view", func(a *app, s *session, x args) (any, error) { showKeyboard(); return nil, nil }},
-		"session:focus":  {"view", func(a *app, s *session, x args) (any, error) { s.focused = time.Now(); return nil, nil }},
-		"session:wake":   {"view", func(a *app, s *session, x args) (any, error) { go wake(a.macsOf(s.peerID)); return nil, nil }},
+		"phone:open":     {"main ask host", func(a *app, s *session, x args) (any, error) { phoneOpen(x.str(0)); return nil, nil }},
+		"phone:state":    {"ask host", func(a *app, s *session, x args) (any, error) { return systemState(), nil }},
+		"host:nav": {"host", func(a *app, s *session, x args) (any, error) {
+			if !phone || !a.present(s) || !s.perms.Control || !navPlaces[x.str(0)] {
+				return nil, errNotAllowed
+			}
+			phoneNav(x.str(0))
+			return nil, nil
+		}},
+		"session:focus": {"view", func(a *app, s *session, x args) (any, error) { s.focused = time.Now(); return nil, nil }},
+		"session:wake":  {"view", func(a *app, s *session, x args) (any, error) { go wake(a.macsOf(s.peerID)); return nil, nil }},
 		"session:hangup": {"view", func(a *app, s *session, x args) (any, error) {
 			if s.link != nil {
 				s.link.Close("ended")
@@ -1039,6 +1057,14 @@ func init() {
 		"host:capture": {"host", func(a *app, s *session, x args) (any, error) {
 			if !a.present(s) || s.mode != "control" {
 				return nil, errNotAllowed
+			}
+			if phone && a.sharing { // for another guest already
+				s.push("shared", true)
+				return nil, nil
+			}
+			if phone {
+				shareScreen(true)
+				return nil, nil
 			}
 			// Capturing needs a user gesture; access was already granted at this computer
 			s.win.EvalWithGesture("window.startCapture()")

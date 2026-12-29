@@ -12,7 +12,7 @@ const RATES = [5, 8, 11, 15, 20, 30]; // pictures a second
 // data of the others for text and windows, which decides on a mobile network.
 function preferCodecs(transceiver) {
   const all = RTCRtpSender.getCapabilities('video').codecs;
-  const order = ['video/AV1', 'video/VP9', 'video/VP8'];
+  const order = desk.phone ? ['video/VP8', 'video/H264'] : ['video/AV1', 'video/VP9', 'video/VP8']; // a phone's processor is weaker
   const rank = (c) => (order.indexOf(c.mimeType) + order.length + 1) % (order.length + 1);
   transceiver.setCodecPreferences([...all].sort((a, b) => rank(a) - rank(b)));
 }
@@ -77,6 +77,49 @@ class ScreenSender {
       desk.call('session:log', `screen: ${codec} ${out.frameWidth}x${out.frameHeight} ${frames}/${RATES[this.step]} fps, ${Math.round(((out.bytesSent - was.bytesSent) * 8) / 1000)} of ${Math.round((pair.availableOutgoingBitrate || 0) / 1000)} kbit/s, waits ${Math.round(wait)} ms, encodes ${Math.round(work)} ms, round trip ${Math.round((pair.currentRoundTripTime || 0) * 1000)} ms, ${kind(pair.localCandidateId)}-${kind(pair.remoteCandidateId)}, ${out.encoderImplementation || ''} ${out.qualityLimitationReason}`);
     }
   }
+}
+
+// The screen of this phone. A web view can't capture it, so the program does
+// and gives one picture after the other; here they become a video track.
+async function phoneScreen() {
+  const canvas = document.createElement('canvas');
+  let track;
+  let writer;
+  let paint;
+  if (window.MediaStreamTrackGenerator) {
+    track = new MediaStreamTrackGenerator({ kind: 'video' });
+    writer = track.writable.getWriter();
+  } else {
+    paint = canvas.getContext('2d');
+    [track] = canvas.captureStream(0).getVideoTracks();
+  }
+  let seen = 0;
+  let last;
+  const step = async () => {
+    const r = await fetch(`picture?after=${seen}`);
+    if (r.status === 200) {
+      seen = Number(r.headers.get('X-Picture'));
+      const next = await createImageBitmap(await r.blob());
+      last?.close();
+      last = next;
+    } else if (r.status !== 204) return false;
+    if (!last) return true;
+    // Sent again when nothing moved, for one who has just come or missed a part
+    if (writer) await writer.write(new VideoFrame(last, { timestamp: Math.round(performance.now() * 1000) }));
+    else {
+      if (canvas.width !== last.width || canvas.height !== last.height) Object.assign(canvas, { width: last.width, height: last.height });
+      paint.drawImage(last, 0, 0);
+      track.requestFrame();
+    }
+    return true;
+  };
+  // Nobody takes pictures from the track before it is being sent, so this isn't waited for
+  (async () => {
+    try { while (track.readyState === 'live' && await step()); } catch (e) { desk.call('session:log', `phone screen: ${e}`); }
+    last?.close();
+    if (track.readyState === 'live') { track.stop(); track.dispatchEvent(new Event('ended')); }
+  })();
+  return { track, noise: null };
 }
 
 // Needs a user gesture, which the program provides after its own approval step

@@ -37,7 +37,9 @@ async function offer(opts) {
   desk.call('session:signal', { type: 'sdp', d: peer.pc.localDescription.toJSON() });
 }
 
-const sendInfo = () => peer.send({ k: 'info', perms, sound: !!noise, screens, text: true, admin: info.admin });
+let device = null; // what the owner of this phone allowed in its settings
+let sharing = '';
+const sendInfo = () => peer.send({ k: 'info', perms: { ...perms, control: perms.control && (!desk.phone || !!device?.touch) }, sound: !!noise, screens, text: true, admin: info.admin, phone: desk.phone, sharing });
 let drew = false;
 let recording = false;
 let looked = false;
@@ -55,6 +57,26 @@ function showState() {
   $('state').hidden = !t.length;
 }
 
+// This phone's screen: its owner answers Android's own question first
+function sharePhone() {
+  if (sharing === 'asking' || sharing === 'on') return;
+  const say = (x) => { sharing = x; phoneRows?.(); sendInfo(); };
+  desk.on('shared', async (on) => {
+    if (!on) { say('no'); return; }
+    if (sharing === 'on') return;
+    say('on');
+    try {
+      const { track } = await phoneScreen();
+      sender.track?.stop();
+      await sender.replaceTrack(track);
+      await tune();
+    } catch (e) { desk.call('session:log', `phone screen failed: ${e}`); say('no'); }
+  });
+  say('asking');
+  desk.call('host:capture').catch(() => say('no'));
+}
+let phoneRows; // set by phone.js
+
 async function capture() {
   try {
     await new Promise((resolve, reject) => {
@@ -69,7 +91,7 @@ async function capture() {
 
 function showPerms() {
   $('control').checked = perms.control;
-  $('what').textContent = mode === 'commands' ? 'ينفّذ أوامر على جهازك، وتظهر هنا كلها' : mode !== 'control' ? 'لا يرى شاشتك ولا يتحكم بها' : perms.control ? 'يرى شاشتك ويتحكم بها' : 'يرى شاشتك فقط';
+  $('what').textContent = mode === 'commands' ? 'ينفّذ أوامر على جهازك، وتظهر هنا كلها' : mode !== 'control' ? 'لا يرى شاشتك ولا يتحكم بها' : perms.control && (!desk.phone || device?.touch) ? 'يرى شاشتك ويتحكم بها' : 'يرى شاشتك فقط';
 }
 
 let info;
@@ -124,6 +146,8 @@ let info;
     if (failed) peer.send({ k: 'nocapture' }); });
   peer.addEventListener('ctl', async ({ detail: m }) => {
     if ('mbwkt'.includes(m.k) || m.k === 'up') desk.input(m);
+    else if (m.k === 'nav') desk.call('host:nav', m.n).catch(() => {});
+    else if (m.k === 'share-ask' && desk.phone) { if (sharing === 'no') { peer.say('يطلب الجهاز الآخر رؤية شاشتك. اضغط «عرض شاشتي» إن كنت موافقًا.', 'sys'); } }
     else if (m.k === 'screen') desk.call('host:screen', m.n).then(() => desk.call('host:screen-signal', { type: 'quality', q: quality }), () => peer.send({ k: 'scr-no' }));
     else if (m.k === 'scr' && m.m) desk.call('host:screen-signal', m.m);
     else if (m.k === 'draw') { if (!drew) { drew = true; peer.say('الجهاز الآخر يرسم على شاشتك', 'sys'); } desk.call('host:draw', { begin: m.b === 1, clear: m.x === undefined, x: m.x, y: m.y, color: m.c }); }
@@ -151,6 +175,7 @@ let info;
       if (m.t) peer.say(`نُفّذ الأمر: ${m.t.slice(0, 4000)}`, 'sys');
       desk.call('host:command', m.t).catch(() => peer.send({ k: 'command-no' }));
     } else if (m.k === 'command-stop') { peer.say('أوقف الجهاز الآخر الأمر الجاري', 'sys'); desk.call('host:command-stop'); }
+    else if (m.k === 'control-ask' && desk.phone && !device?.touch) peer.say('يطلب الجهاز الآخر التحكم بهذا الجوال. إن وافقت فاضغط «تفعيل اللمس» في أعلى هذه الصفحة.', 'sys');
     else if (m.k === 'control-ask' && !perms.control) peer.say('يطلب الجهاز الآخر التحكم بهذا الجهاز. إن وافقت فضع علامة على «السماح بالتحكم» في أعلى هذه النافذة.', 'sys');
     else if (m.k === 'switch-token') desk.call('switch:take', m.token);
     else if (m.k === 'switch-no') { $('swap').disabled = false; peer.say('لم يوافق الجهاز الآخر على تبديل الأدوار', 'sys'); }
@@ -160,8 +185,15 @@ let info;
     if (s === 'connected') { restarts = 0; tune(); }
     if (s === 'failed') { if (restarts++ < 2) await offer({ iceRestart: true }); else desk.call('session:end'); }
   };
-  if (mode === 'control') { withSound = perms.sound; await capture(); }
-  await offer();
+  if (desk.phone && mode === 'control') {
+    device = await desk.call('phone:state');
+    desk.on('phone', (s) => { device = s; phoneRows?.(); sendInfo(); });
+    await offer(); // files and messages work while the owner is being asked
+    sharePhone();
+  } else {
+    if (mode === 'control') { withSound = perms.sound; await capture(); }
+    await offer();
+  }
 
   $('end').addEventListener('click', () => desk.call('session:end'));
   $('control').addEventListener('change', async () => {

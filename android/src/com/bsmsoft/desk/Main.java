@@ -5,21 +5,14 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.DownloadManager;
-import android.content.ClipData;
-import android.content.ClipDescription;
-import android.content.ClipboardManager;
-import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
-import android.net.ConnectivityManager;
-import android.net.Network;
+import android.media.projection.MediaProjectionConfig;
+import android.media.projection.MediaProjectionManager;
 import android.net.Uri;
-import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.Environment;
-import android.provider.Settings;
 import android.util.Log;
 import android.view.View;
 import android.view.WindowManager;
@@ -37,44 +30,25 @@ import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import android.widget.Toast;
 import java.io.ByteArrayInputStream;
-import java.io.File;
-import java.net.InetAddress;
-import java.net.InterfaceAddress;
-import java.net.NetworkInterface;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.TimeZone;
-import org.json.JSONArray;
-import org.json.JSONException;
 import org.json.JSONObject;
 
 /** The only screen: a stack of web views showing the program's pages, the newest on top. */
 public class Main extends Activity {
-    private static final int FILES = 1, MEDIA = 2, FIRST = 3;
+    private static final int FILES = 1, MEDIA = 2, FIRST = 3, SCREEN = 4;
     private final Map<Integer, WebView> pages = new LinkedHashMap<>();
     private FrameLayout root;
-    private ClipboardManager clips;
-    private WifiManager.MulticastLock multicast;
     private ValueCallback<Uri[]> choosing;
     private PermissionRequest wanted;
-    private boolean full, started;
-    private long copies;
+    private boolean full, begun, resumed, asking;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         root = new FrameLayout(this);
         setContentView(root);
-        clips = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-        clips.addPrimaryClipChangedListener(() -> { copies++; tellCopied(); });
-        WifiManager wifi = (WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
-        if (wifi != null) {
-            multicast = wifi.createMulticastLock("bsmdesk");
-            multicast.setReferenceCounted(false);
-        }
         List<String> ask = new ArrayList<>();
         if (Build.VERSION.SDK_INT <= 29) ask.add(Manifest.permission.WRITE_EXTERNAL_STORAGE);
         if (Build.VERSION.SDK_INT >= 33) ask.add(Manifest.permission.POST_NOTIFICATIONS);
@@ -90,86 +64,19 @@ public class Main extends Activity {
     private boolean has(String permission) { return checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED; }
 
     private void begin() {
-        if (started) return;
-        started = true;
-        try {
-            JSONObject c = new JSONObject();
-            c.put("dir", new File(getFilesDir(), "BSMDesk").getPath());
-            c.put("downloads", downloads().getPath());
-            c.put("name", deviceName());
-            c.put("zone", TimeZone.getDefault().getID());
-            byte[] config = c.toString().getBytes(StandardCharsets.UTF_8);
-            tellNetwork();
-            Thread t = new Thread(() -> {
-                Core.start(config);
-                for (;;) {
-                    String m = new String(Core.next(), StandardCharsets.UTF_8);
-                    runOnUiThread(() -> { try { handle(new JSONObject(m)); } catch (JSONException e) { Log.e("BSMDesk", "message", e); } });
-                }
-            }, "core");
-            t.setDaemon(true);
-            t.start();
-        } catch (JSONException | UnsatisfiedLinkError e) { fail(String.valueOf(e)); }
-        ConnectivityManager net = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
-        net.registerDefaultNetworkCallback(new ConnectivityManager.NetworkCallback() {
-            private Network last;
-            @Override public void onAvailable(Network n) {
-                tellNetwork();
-                if (last != null && !last.equals(n)) post("op", "reconnect");
-                last = n;
-            }
-        });
-    }
-
-    /** The public downloads folder, or the app's own when that one can't be written. */
-    private File downloads() {
-        File d = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
-        try {
-            File dir = new File(d, "BSM Desk");
-            dir.mkdirs();
-            File probe = File.createTempFile("bsm", ".tmp", dir);
-            if (probe.delete()) return d;
-        } catch (Exception e) { Log.w("BSMDesk", "downloads: " + e); }
-        File own = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
-        return own != null ? own : getFilesDir();
-    }
-
-    private String deviceName() {
-        String n = null;
-        if (Build.VERSION.SDK_INT >= 25) n = Settings.Global.getString(getContentResolver(), Settings.Global.DEVICE_NAME);
-        return n != null && !n.trim().isEmpty() ? n.trim() : Build.MODEL;
-    }
-
-    private static void post(Object... pairs) {
-        try {
-            JSONObject m = new JSONObject();
-            for (int i = 0; i < pairs.length; i += 2) m.put((String) pairs[i], pairs[i + 1]);
-            Core.post(m.toString().getBytes(StandardCharsets.UTF_8));
-        } catch (JSONException e) { throw new IllegalStateException(e); }
-    }
-
-    /** Broadcast addresses of the networks this phone is on: Go can't list them on Android. */
-    private void tellNetwork() {
-        JSONArray list = new JSONArray();
-        try {
-            for (NetworkInterface i : Collections.list(NetworkInterface.getNetworkInterfaces())) {
-                if (!i.isUp() || i.isLoopback()) continue;
-                for (InterfaceAddress a : i.getInterfaceAddresses()) {
-                    InetAddress b = a.getBroadcast();
-                    if (b != null) list.put(b.getHostAddress());
-                }
-            }
-        } catch (Exception e) { Log.w("BSMDesk", "networks: " + e); }
-        post("op", "net", "addrs", list);
+        begun = true;
+        Program.attach(this);
+        if (resumed) Program.front(this, true);
     }
 
     // ---------- what the program asks for ----------
 
-    private void handle(JSONObject m) throws JSONException {
+    /** What the program wants from the screen; the rest is done in Program. */
+    void handle(JSONObject m) {
         int id = m.optInt("id");
         String text = m.optString("text");
-        switch (m.getString("op")) {
-            case "open": open(id, m.getString("url")); break;
+        switch (m.optString("op")) {
+            case "open": open(id, m.optString("url")); break;
             case "close": close(id); break;
             case "eval": { WebView w = pages.get(id); if (w != null) w.evaluateJavascript(text, null); break; }
             case "keyboard": {
@@ -180,14 +87,7 @@ public class Main extends Activity {
                 w.postDelayed(() -> ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(w, 0), 80);
                 break;
             }
-            case "full": full = m.getBoolean("on"); applyFull(); break;
-            case "awake": awake(m.getBoolean("on")); break;
-            case "clip-write":
-                try { clips.setPrimaryClip(ClipData.newPlainText("BSM Desk", text)); } catch (RuntimeException e) { Log.w("BSMDesk", "copy: " + e); }
-                tellCopied(); // before the answer, so that it doesn't look like a new copy
-                post("op", "answer", "id", id, "text", "");
-                break;
-            case "clip-read": post("op", "answer", "id", id, "text", copied()); break;
+            case "full": full = m.optBoolean("on"); applyFull(); break;
             case "folder": show(new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS), "الملفات في مجلد التنزيلات، داخل BSM Desk"); break;
             case "mail": show(new Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:" + text)), "لا يوجد تطبيق بريد على هذا الجوال"); break;
             case "fatal": fail(text); break;
@@ -229,7 +129,7 @@ public class Main extends Activity {
         if (w == null) return;
         root.removeView(w);
         w.destroy();
-        post("op", "closed", "id", id);
+        Program.post("op", "closed", "id", id);
         WebView top = top();
         if (top != null) top.requestFocus();
     }
@@ -319,7 +219,26 @@ public class Main extends Activity {
         if (code == MEDIA && wanted != null) { PermissionRequest r = wanted; wanted = null; grant(r); }
     }
 
+    /** Android's own question whether the screen may be shown; the program can't answer it. */
+    void askScreen() {
+        if (asking) return;
+        asking = true;
+        MediaProjectionManager m = (MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
+        try {
+            startActivityForResult(Build.VERSION.SDK_INT >= 34 ? m.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay()) : m.createScreenCaptureIntent(), SCREEN);
+        } catch (RuntimeException e) {
+            asking = false;
+            Program.post("op", "shared", "on", false);
+        }
+    }
+
     @Override protected void onActivityResult(int code, int result, Intent data) {
+        if (code == SCREEN) {
+            asking = false;
+            if (result == RESULT_OK && data != null) { Alive.consent = data; Alive.update(this); }
+            else Program.post("op", "shared", "on", false);
+            return;
+        }
         if (code != FILES || choosing == null) return;
         List<Uri> list = new ArrayList<>();
         if (result == RESULT_OK && data != null) {
@@ -331,31 +250,11 @@ public class Main extends Activity {
         choosing = null;
     }
 
-    // ---------- copied text ----------
-
-    private void tellCopied() {
-        String s = String.valueOf(copies);
-        if (Build.VERSION.SDK_INT >= 26) {
-            ClipDescription d = clips.getPrimaryClipDescription(); // unlike the text, this is not reported to the user
-            if (d == null) return;
-            s = String.valueOf(d.getTimestamp());
-        }
-        if (started) post("op", "clip-stamp", "text", s);
-    }
-
-    private String copied() {
-        try {
-            ClipData c = clips.getPrimaryClip();
-            CharSequence t = c == null || c.getItemCount() == 0 ? null : c.getItemAt(0).getText();
-            return t == null ? "" : t.toString();
-        } catch (RuntimeException e) { return ""; }
-    }
-
     // ---------- the screen ----------
 
     @Override public void onWindowFocusChanged(boolean on) {
         super.onWindowFocusChanged(on);
-        if (on) { tellCopied(); applyFull(); }
+        if (on) { Program.tellCopied(); applyFull(); }
     }
 
     @SuppressWarnings("deprecation")
@@ -363,18 +262,12 @@ public class Main extends Activity {
         root.setSystemUiVisibility(full ? View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY : 0);
     }
 
-    private void awake(boolean on) {
+    void awake(boolean on) {
         if (on) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        Intent i = new Intent(this, Alive.class);
-        try {
-            if (!on) stopService(i);
-            else if (Build.VERSION.SDK_INT >= 26) startForegroundService(i);
-            else startService(i);
-        } catch (RuntimeException e) { Log.w("BSMDesk", "session notification: " + e); }
     }
 
-    @Override protected void onStart() { super.onStart(); if (multicast != null) multicast.acquire(); }
-    @Override protected void onStop() { super.onStop(); if (multicast != null && multicast.isHeld()) multicast.release(); }
+    @Override protected void onResume() { super.onResume(); resumed = true; if (begun) Program.front(this, true); }
+    @Override protected void onPause() { super.onPause(); resumed = false; if (begun) Program.front(this, false); }
 
     @SuppressWarnings("deprecation")
     @Override public void onBackPressed() {
@@ -383,9 +276,13 @@ public class Main extends Activity {
         w.evaluateJavascript("window.phoneBack ? window.phoneBack() : false", v -> { if (!"true".equals(v)) moveTaskToBack(true); });
     }
 
-    // The program lives as long as this screen: a new one starts it afresh
+    // Its pages end with this screen. The program itself goes on if requests should still arrive.
     @Override protected void onDestroy() {
         super.onDestroy();
+        Program.detach(this);
+        for (Integer id : new ArrayList<>(pages.keySet())) close(id);
+        if (asking) Program.post("op", "shared", "on", false);
+        if (Program.reachable(this)) return;
         stopService(new Intent(this, Alive.class));
         Runtime.getRuntime().exit(0);
     }

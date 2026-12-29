@@ -18,6 +18,7 @@ let scr = null; // the connection of a further screen
 let screens = { n: 1, list: [] };
 const video = $('video');
 const area = $('screen');
+let toPhone = false; // the other device is a phone: touched, and without keys and windows
 
 function overlay(title, detail = '', { pw = false, go = '' } = {}) {
   $('over').hidden = false;
@@ -27,6 +28,16 @@ function overlay(title, detail = '', { pw = false, go = '' } = {}) {
   $('go').hidden = !go;
   $('go').textContent = go;
   if (pw) $('pw').focus();
+}
+
+// A phone's owner answers Android's own question before the screen is seen
+function phoneState(m) {
+  toPhone = m.phone === true;
+  document.body.classList.toggle('to-phone', toPhone);
+  $('phonebar').hidden = !toPhone;
+  $('phonewait').hidden = !toPhone || m.sharing === 'on' || info.mode !== 'control';
+  $('phonewaittext').textContent = m.sharing === 'no' ? 'شاشة الجوال الآخر غير معروضة الآن.' : 'بانتظار أن يسمح صاحب الجوال الآخر بعرض شاشته. يظهر له الآن سؤال من أندرويد.';
+  $('askshare').hidden = m.sharing !== 'no';
 }
 
 const STATUS = {
@@ -131,6 +142,7 @@ function start() {
       if (!perms.control) video.style.cursor = area.style.cursor = '';
       for (const b of document.querySelectorAll('.needs-control')) b.disabled = !perms.control;
       if (!perms.control) draw(false);
+      phoneState(m);
       showRights(m);
       if (m.screens) showScreens(m.screens);
       $('sound').disabled = !m.sound;
@@ -172,7 +184,8 @@ desk.on('signal', (m) => {
     if (m.status === 'busy' && Date.now() < resuming.until) { carryOn(); return; }
     resuming.until = 0;
     if (m.status === 'accepted') { $('who').textContent = (m.name || '') + (info.mode === 'commands' ? ' · نافذة الأوامر' : ''); perms = m.perms; if (m.version !== info.version) older = m.version || 'أقدم من 2.2'; start(); }
-    else if (m.status === 'waiting') { mode = 'waiting'; takesPw = m.password === true; overlay(...STATUS.waiting, { pw: true, go: 'دخول بكلمة المرور' }); }
+    else if (m.status === 'denied' && m.why === 'phone') { mode = 'again'; overlay(info.mode === 'commands' ? 'الأوامر لا تعمل على الجوال' : 'نسخة قديمة على الجوال الآخر', info.mode === 'commands' ? 'الأوامر للكمبيوتر فقط. اختر «تحكم» لرؤية شاشة الجوال.' : 'حدّث BSM Desk على الجوال الآخر إلى 2.12 أو أحدث ليظهر الطلب عليه وتُعرض شاشته.', { go: 'محاولة أخرى' }); }
+    else if (m.status === 'waiting') { mode = 'waiting'; takesPw = m.password === true; if (m.password === false) overlay(STATUS.waiting[0], 'ظهر طلبك على الجوال الآخر، وتدخل فور موافقة صاحبه.'); else overlay(...STATUS.waiting, { pw: true, go: 'دخول بكلمة المرور' }); }
     else if (m.status === 'badpass' || m.status === 'locked') { if (mode !== 'waiting') mode = 'dial'; overlay(...STATUS[m.status], { pw: true, go: mode === 'waiting' ? 'دخول بكلمة المرور' : 'اتصال' }); $('pw').select(); }
     else if (STATUS[m.status]) { mode = 'again'; overlay(...STATUS[m.status], { go: 'محاولة أخرى' }); }
   } else if (m.type === 'closed') finish(m.reason);
@@ -351,9 +364,13 @@ for (const type of ['keydown', 'keyup']) {
   area.addEventListener(type, (e) => {
     if (!can() || !e.code) return;
     e.preventDefault();
+    // A phone gets letters, in the language they are typed in here
+    if (toPhone && [...e.key].length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) { if (type === 'keydown') send({ k: 't', t: e.key }); return; }
     send({ k: 'k', c: e.code, d: type === 'keydown' ? 1 : 0 });
   });
 }
+for (const b of document.querySelectorAll('[data-nav]')) b.addEventListener('click', () => { send({ k: 'nav', n: b.dataset.nav }); area.focus(); });
+$('askshare').addEventListener('click', () => { if (send({ k: 'share-ask' })) { $('askshare').disabled = true; setTimeout(() => { $('askshare').disabled = false; }, 5000); } });
 const release = () => { held.clear(); if (peer) send({ k: 'up' }); };
 area.addEventListener('blur', release);
 window.addEventListener('blur', release);

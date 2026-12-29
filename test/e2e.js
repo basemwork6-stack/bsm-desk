@@ -877,9 +877,136 @@ async function licences() {
 }
 
 // The Android app's pages: a phone (A) controls a computer (B) with fingers
+// A phone's screen is seen and touched from another phone and from a computer
+async function phoneHost() {
+  const [A, B, C] = await Promise.all([machine('A', `:${D}`, false, true), machine('B', `:${D + 1}`, false, true), machine('C', `:${D + 2}`)]);
+  const flag = (what) => `${B.shape}.${what}`;
+  const there = (what) => fs.existsSync(flag(what));
+  fs.writeFileSync(flag('notouch'), '');
+  fs.writeFileSync(flag('noshare'), '');
+  const open = async (from) => {
+    if (await from.main.isVisible('#hometab')) await from.main.click('#hometab');
+    await from.main.fill('#peer', B.id);
+    await from.main.click('#go');
+    return from.page('view.html');
+  };
+  const picture = (v) => v.waitForFunction(() => document.getElementById('over').hidden && document.getElementById('video').videoWidth > 0 && document.getElementById('phonewait').hidden);
+  const fits = async (w, what) => assert.ok(await w.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${what} is wider than the phone`);
+  await B.main.evaluate(() => document.querySelector('.phonecard').scrollIntoView());
+  await B.main.screenshot({ path: `${shots}/h-home.png`, fullPage: true });
+  assert.equal(await B.main.isChecked('#reachable'), true);
+
+  const v = await open(A);
+  await v.waitForFunction(() => document.getElementById('title').textContent.includes('بانتظار الموافقة'));
+  assert.equal(await v.isVisible('#pw'), false); // a phone has no password
+  const q = await B.page('ask.html');
+  await q.waitForSelector('#phonenote');
+  await sleep(1000);
+  await fits(q, 'request');
+  await q.screenshot({ path: `${shots}/h-ask.png` });
+  assert.equal(await q.isVisible('[data-perm=lock]'), false);
+  await q.click('#yes:enabled');
+  const h = await B.page('host.html');
+  await v.waitForSelector('#askshare:visible');
+  step('the request shows on the other phone, and no screen without its owner');
+
+  await v.click('#askshare');
+  await h.waitForFunction(() => document.getElementById('log').textContent.includes('عرض شاشتي'));
+  fs.unlinkSync(flag('noshare'));
+  await h.click('#share');
+  await picture(v);
+  assert.equal(await v.evaluate(() => perms.control), false);
+  assert.equal(await v.isVisible('#viewonly'), true);
+  await sleep(500);
+  await fits(h, 'visitor page');
+  await h.screenshot({ path: `${shots}/h-host.png`, fullPage: true });
+  await h.click('#touchgo');
+  await h.screenshot({ path: `${shots}/h-steps.png`, fullPage: true });
+  await h.click('#touchhow button.primary');
+  await v.waitForFunction(() => perms.control === true);
+  step('seen when the owner shows it, touched when that is turned on');
+
+  await v.evaluate(() => { document.querySelector('.tips').hidden = true; });
+  const log = path.join(root, 'h-xev.log');
+  procs.push(spawn('sh', ['-c', `exec xev -geometry 700x600+100+100 > ${log}`], { env: B.env }));
+  await sleep(1200);
+  const events = () => fs.readFileSync(log, 'utf8');
+  const count = (re) => (events().match(re) || []).length;
+  const mouse = (m) => { const x = sh(m, 'xdotool', 'getmouselocation').match(/x:(\d+) y:(\d+)/); return [+x[1], +x[2]]; };
+  const at = (x, y) => until(`pointer at ${x},${y}`, () => { const p = mouse(B); return Math.abs(p[0] - x) < 9 && Math.abs(p[1] - y) < 9; }, 5000).catch((e) => { throw new Error(`${e.message}, it is at ${mouse(B)}`); });
+  const where = async (fx, fy) => {
+    const f = await A.main.locator('iframe.on').boundingBox();
+    const [x, y] = await v.evaluate(([px, py]) => { const r = video.getBoundingClientRect(); const k = Math.min(r.width / video.videoWidth, r.height / video.videoHeight); const [w, hh] = [video.videoWidth * k, video.videoHeight * k]; return [r.x + (r.width - w) / 2 + w * px, r.y + (r.height - hh) / 2 + hh * py]; }, [fx, fy]);
+    return [f.x + x, f.y + y];
+  };
+  const touch = (type, ...pts) => A.main.cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y], id) => ({ x, y, id })) });
+  const downs = () => count(/ButtonPress event/g);
+  const ups = () => count(/ButtonRelease event/g);
+  await touch('touchStart', await where(0.4, 0.4)); await sleep(40); await touch('touchEnd');
+  await until('tap', () => downs() === 1 && ups() === 1, 5000);
+  await at(512, 320);
+  await touch('touchStart', await where(0.3, 0.5)); await sleep(700);
+  await until('finger stays down', () => downs() === 2, 3000);
+  assert.equal(ups(), 1);
+  await touch('touchEnd');
+  await until('long press ends', () => ups() === 2, 3000);
+  const [a, b] = [await where(0.3, 0.6), await where(0.5, 0.3)];
+  await touch('touchStart', a);
+  for (let i = 1; i <= 8; i++) { await touch('touchMove', [a[0] + ((b[0] - a[0]) * i) / 8, a[1] + ((b[1] - a[1]) * i) / 8]); await sleep(30); }
+  await touch('touchEnd');
+  await until('swipe', () => downs() === 3 && ups() === 3, 5000);
+  await at(640, 240);
+  const m = await where(0.5, 0.5);
+  await touch('touchStart', [m[0] - 30, m[1]]); await touch('touchStart', [m[0] - 30, m[1]], [m[0] + 30, m[1]]);
+  for (let i = 1; i <= 6; i++) { await touch('touchMove', [m[0] - 30 - i * 10, m[1]], [m[0] + 30 + i * 10, m[1]]); await sleep(20); }
+  await touch('touchEnd');
+  await sleep(400);
+  assert.equal(downs(), 3, 'zooming touches nothing there');
+  assert.notEqual(await v.evaluate(() => video.style.transform), '');
+  await v.click('.dock [title="إلغاء التكبير وعرض الشاشة كاملة"]');
+  await A.main.screenshot({ path: `${shots}/h-view.png` });
+  await v.click('.dock [title="رجوع في الجوال الآخر"]');
+  await until('back', () => there('nav-back'));
+  await v.click('.dock [title="الشاشة الرئيسية للجوال الآخر"]');
+  await until('home', () => there('nav-home'));
+  step('tap, long press, swipe, zoom, back and home');
+
+  const c = await open(C);
+  await (await B.page('ask.html')).click('#yes:enabled');
+  await picture(c);
+  await c.waitForFunction(() => perms.control === true);
+  await sleep(500);
+  await C.main.screenshot({ path: `${shots}/h-pc.png` });
+  assert.equal(await c.isVisible('#keyboard'), false);
+  fs.unlinkSync(flag('nav-back'));
+  await c.click('[data-nav=back]');
+  await until('back from a computer', () => there('nav-back'));
+  const sent = await c.evaluate(() => { const l = []; const was = peer.send; peer.send = (m) => { l.push(m); return true; }; for (const [key, code] of [['ش', 'KeyA'], ['Enter', 'Enter']]) for (const t of ['keydown', 'keyup']) area.dispatchEvent(new KeyboardEvent(t, { key, code })); peer.send = was; return l; });
+  assert.deepEqual(sent, [{ k: 't', t: 'ش' }, { k: 'k', c: 'Enter', d: 1 }, { k: 'k', c: 'Enter', d: 0 }]);
+  step('a computer sees it at the same time, and types letters');
+
+  // A still screen reaches one who comes later, and the picture goes on
+  const before = await c.evaluate(() => video.getVideoPlaybackQuality().totalVideoFrames);
+  await until('pictures go on', async () => await c.evaluate(() => video.getVideoPlaybackQuality().totalVideoFrames) > before + 2);
+  await c.click('#end');
+  await until('one left', async () => (await B.all('host.html')).length === 1);
+  await v.click('#end');
+  await until('all left', async () => await B.count() === 1);
+
+  await A.main.click('#hometab');
+  await A.main.fill('#peer', B.id);
+  await A.main.click('[data-mode=commands]');
+  await A.main.click('#go');
+  const w = await A.page('view.html');
+  await w.waitForFunction(() => document.getElementById('title').textContent.includes('الأوامر لا تعمل'));
+  assert.equal(await B.count(), 1);
+  step('no commands on a phone');
+  console.log('ALL PASSED');
+}
+
 // Several computers open on one phone
 async function phoneTabs() {
-  const [A, B, C] = await Promise.all([machine('A', `:${D}`, false, true), machine('DESKTOP-2GPUP27', `:${D + 1}`), machine('LAPTOP-OFFICE-1', `:${D + 2}`)]);
+  const [A, B, C] = await Promise.all([machine('A', `:${D}`, false, true), machine('DESKTOP-2GPUP27', `:${D + 1}`, false, !!process.env.PHONES), machine('LAPTOP-OFFICE-1', `:${D + 2}`, false, !!process.env.PHONES)]);
   const open = async (to) => {
     await A.main.click('#hometab');
     await A.main.fill('#peer', to.id);
@@ -907,7 +1034,7 @@ async function phoneTabs() {
   await A.main.screenshot({ path: `${shots}/p-two.png` });
   const seen = await A.main.evaluate(() => { const w = document.getElementById('wins').getBoundingClientRect(); return [...document.querySelectorAll('#hometab,.win:not(.page),#newtab')].every((x) => { const r = x.getBoundingClientRect(); return r.left >= w.left - 1 && r.right <= w.right + 1; }); });
   assert.ok(seen, 'both devices, home and a new connection are in reach');
-  step('two computers open on the phone');
+  step(`two ${process.env.PHONES ? 'phones' : 'computers'} open on the phone`);
 
   await tap(vc, 0.7, 0.3);
   await at(C, 896, 240);
@@ -917,7 +1044,7 @@ async function phoneTabs() {
   await at(B, 320, 480);
   assert.notDeepEqual(mouse(B), still);
   await at(C, 896, 240);
-  await vb.click('.dock [title="أزرار الماوس"]');
+  if (!process.env.PHONES) await vb.click('.dock [title="أزرار الماوس"]');
   await A.main.click('.win:not(.page) >> nth=1 >> [role=tab]');
   assert.equal(await vc.isVisible('.mice'), false);
   await tap(vc, 0.5, 0.5);
@@ -935,7 +1062,7 @@ async function phoneTabs() {
   await vc.click('#end');
   await until('one left', async () => (await A.views()).length === 1);
   await A.main.waitForFunction(() => current !== null);
-  await vb.click('.dock [title="أزرار الماوس"]'); // back to touching the place itself
+  if (!process.env.PHONES) await vb.click('.dock [title="أزرار الماوس"]'); // back to touching the place itself
   await tap(vb, 0.5, 0.5);
   await at(B, 640, 400);
   assert.equal(await vb.evaluate(() => peer.pc.connectionState), 'connected');
@@ -1246,7 +1373,7 @@ async function phone() {
   await B.main.fill('#peer', A.id);
   await B.main.click('#go');
   let w = await B.page('view.html');
-  await w.click('#go');
+  await (await A.page('ask.html')).click('#no');
   await w.waitForFunction(() => document.getElementById('title').textContent.includes('الموافقة'));
   await w.click('#cancel');
   await until('closed', async () => await B.count() === 1);
@@ -1254,7 +1381,6 @@ async function phone() {
   await B.main.click('[data-mode=files]');
   await B.main.click('#go');
   w = await B.page('view.html');
-  await w.click('#go');
   const q = await A.page('ask.html');
   await q.waitForSelector('#yes:enabled');
   await q.screenshot({ path: `${shots}/p-ask.png` });
@@ -1265,11 +1391,12 @@ async function phone() {
   await g.screenshot({ path: `${shots}/p-host.png` });
   await w.setInputFiles('#files', doc);
   await until('second file at the phone', () => fs.readdirSync(A.inbox).filter((x) => !x.endsWith('.part')).length === 2);
-  step('a computer can send files to the phone, but not control it');
+  step('the phone says no to a computer, and lets it send files');
   console.log('ALL PASSED');
 }
 
 (async () => {
+  if (PART === '11') { await phoneHost(); return; }
   if (PART === '10') { await phoneTabs(); return; }
   if (PART === '12') { await far(); return; }
   if (PART === '9') { await several(); return; }
